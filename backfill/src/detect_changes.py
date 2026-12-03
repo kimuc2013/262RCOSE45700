@@ -159,6 +159,9 @@ def find_duplicates(docs: dict[str, dict]) -> dict:
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--dry-run", action="store_true", help="비교만 하고 지문 기록은 갱신하지 않음")
+    ap.add_argument("--keep-baseline", action="store_true",
+                    help="changes.json은 쓰되 비교 기준(지문 기록)은 그대로 둠. run_backfill.py가 S3 업로드에 "
+                         "성공한 뒤에만 기준을 갱신하도록 쓰는 옵션 → 기준 = 마지막으로 전달한 버전")
     args = ap.parse_args()
 
     src = load_sources()
@@ -215,6 +218,7 @@ def main():
 
     if not args.dry_run:
         write_json(EXPORT / "changes.json", changes)
+    if not args.dry_run and not args.keep_baseline:
         snapshot_docs = {k: fp(v) | {"indexed": v["indexed"]} for k, v in docs.items()}
         for doc_id in doc_changes["skipped"]:                  # 건너뛴 문서는 이전 기준 유지 (작은 변경 누적 감지)
             snapshot_docs[doc_id] = previous["docs"][doc_id] | {"indexed": True}
@@ -227,7 +231,8 @@ def main():
         write_json(SNAPSHOTS / f"{run_at[:19].replace(':', '')}.json", snapshot)
 
     c = doc_changes
-    print(f"비교 기준: {previous['created_at'] or '없음 (첫 실행)'}{'  [dry-run: 기록 갱신 안 함]' if args.dry_run else ''}")
+    note = "  [dry-run: 기록 갱신 안 함]" if args.dry_run else "  [기준 유지]" if args.keep_baseline else ""
+    print(f"비교 기준: {previous['created_at'] or '없음 (첫 실행)'}{note}")
     print(f"색인 대상 문서 {total}개: 추가 {len(c['added'])}, 변경 {len(c['modified'])}, "
           f"건너뜀(거리 ≤ {threshold}) {len(c['skipped'])}, 삭제 {len(c['removed'])}, 그대로 {c['unchanged']}")
     for doc_id, dist in sorted(distances.items(), key=lambda x: -x[1]):
