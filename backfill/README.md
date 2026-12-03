@@ -26,10 +26,26 @@ cp .env.example .env             # 값 채우기
 | `DATA_DIR` | | `data` | 데이터 폴더 (`backfill/` 기준) |
 | `USER_AGENT` | | `KU-AcademicInfo-MCP-Backfill/0.1 (student project)` | 크롤러 User-Agent |
 | `REQUEST_INTERVAL_SEC` | | `1.0` | 요청 사이 간격(초) |
+| `BACKFILL_S3_BUCKET` | 업로드 시 | 없음 | 결과를 올릴 S3 버킷 (공개 저장소에 쓰지 않음) |
+| `BACKFILL_S3_PREFIX` | | `backfill` | S3 안의 폴더 |
 
 필수 변수가 비어 있으면 해당 단계가 빠진 변수 이름을 알려주고 멈춘다.
 
-## 실행 (`backfill/`에서)
+## 한 번에 실행 (재수집)
+
+```bash
+uv run python src/run_backfill.py --mode calendar           # 학사일정만 (매주, 약 10초)
+uv run python src/run_backfill.py --mode full               # 전체 (학기마다)
+uv run python src/run_backfill.py --mode full --upload      # 바뀐 것이 있으면 S3에 올림
+```
+
+- 아래 단계를 순서대로 실행하고, 하나라도 실패하면 멈춘다 (업로드 안 함).
+- `--upload`: `changes.json`에 추가·변경·삭제가 있을 때만 `s3://{버킷}/{prefix}/{dataset_version}/`에 올리고, 마지막에 `{prefix}/latest.json`을 갱신한다. 바뀐 것이 없어도 올리려면 `--force-upload`.
+- `changes.json`은 **마지막으로 S3에 올린 버전**과 비교한다. 업로드에 성공해야 비교 기준이 갱신되므로, 업로드 없이 시험 실행해도 변경이 사라지지 않는다.
+- 청크가 한 번에 20% 넘게 삭제되면 사이트 장애로 보고 업로드하지 않는다 (`--max-removed-ratio`).
+- 실행 기록(단계별 시간, 변경 개수, 업로드 여부): `data/reports/run_{날짜}_{mode}.json`. 로그에는 개수만 남고 청크 내용은 출력하지 않는다.
+
+## 단계별 실행 (`backfill/`에서)
 
 ```bash
 uv run python src/crawl.py              # 1단계 크롤링 (--only calendar | pages)

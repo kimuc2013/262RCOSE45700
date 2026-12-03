@@ -27,7 +27,7 @@ import pdfplumber
 from bs4 import BeautifulSoup, NavigableString, Tag
 
 from common import (CRAWL_STATE, DATA, RAW_HTML, REPORTS, Fetcher, load_sources, now_iso, read_json,
-                    require_env, today, write_json)
+                    today, write_json)
 
 EXTRACTED = DATA / "extracted"
 ATTACH_DIR = DATA / "raw" / "attachments"
@@ -244,6 +244,7 @@ class VlmReader:
         self.fetcher = Fetcher()
         self.client = None
         self.calls = 0
+        self.stale = 0          # API를 못 써서 이전 결과를 쓰거나 건너뛴 이미지 수
 
     def read(self, src: str) -> dict | None:
         prompt = self.targets.get(src)
@@ -258,16 +259,29 @@ class VlmReader:
         if cache.exists():
             return read_json(cache)
 
-        if self.client is None:
-            from openai import OpenAI
-            env = require_env("QWEN_BASE_URL", "FURIOSA_API_KEY")
-            self.client = OpenAI(base_url=env["QWEN_BASE_URL"], api_key=env["FURIOSA_API_KEY"], timeout=180)
-        mime = res.headers.get("Content-Type", "image/png").split(";")[0]
-        out = self.client.chat.completions.create(
-            model=model, temperature=0, max_tokens=1500,
-            messages=[{"role": "user", "content": [
-                {"type": "image_url", "image_url": {"url": f"data:{mime};base64,{base64.b64encode(image).decode()}"}},
-                {"type": "text", "text": prompt}]}])
+        try:
+            if self.client is None:
+                from openai import OpenAI
+                if not (os.getenv("QWEN_BASE_URL") and os.getenv("FURIOSA_API_KEY")):
+                    raise RuntimeError("QWEN_BASE_URL·FURIOSA_API_KEY 없음")
+                self.client = OpenAI(base_url=os.environ["QWEN_BASE_URL"], api_key=os.environ["FURIOSA_API_KEY"],
+                                     timeout=180)
+            mime = res.headers.get("Content-Type", "image/png").split(";")[0]
+            out = self.client.chat.completions.create(
+                model=model, temperature=0, max_tokens=1500,
+                messages=[{"role": "user", "content": [
+                    {"type": "image_url", "image_url": {"url": f"data:{mime};base64,{base64.b64encode(image).decode()}"}},
+                    {"type": "text", "text": prompt}]}])
+        except Exception as e:
+            # API를 쓸 수 없으면(키 없음, 2026-12-09 사용 기간 종료, 네트워크 오류) 파이프라인을 멈추지 않고
+            # 같은 이미지 주소로 전에 읽은 결과를 씀. 그것도 없으면 이 이미지만 제목·링크로 남김
+            previous = sorted((read_json(p) for p in VLM_DIR.glob("*.json")),
+                              key=lambda r: r.get("read_at", ""))
+            previous = [r for r in previous if r.get("src") == src]
+            print(f"[VLM 경고] {src} 읽기 실패 ({type(e).__name__}: {e}) → "
+                  f"{'이전 결과(' + previous[-1]['read_at'][:10] + ') 사용' if previous else '건너뜀'}")
+            self.stale += 1
+            return previous[-1] if previous else None
         self.calls += 1
         result = {"src": src, "model": model, "image_sha256": hashlib.sha256(image).hexdigest(),
                   "prompt": prompt, "text": norm(out.choices[0].message.content), "read_at": now_iso()}
@@ -476,7 +490,7 @@ def main():
     write_json(REPORTS / f"extract_{today()}.json", report)
     print(f"문서 {len(docs)}개 추출: 글자 {report['total_chars']:,}, 표 {report['total_tables']}, "
           f"본문 없음 {len(report['empty_docs'])} {report['empty_docs']}, "
-          f"읽지 못한 블록이 있는 문서 {len(report['docs_with_unreadable'])}, VLM 호출 {vlm.calls}회, "
+          f"읽지 못한 블록이 있는 문서 {len(report['docs_with_unreadable'])}, VLM 호출 {vlm.calls}회 (실패 {vlm.stale}), "
           f"PDF 글자 누락 문서 {len(report['pdf_char_loss'])} {report['pdf_char_loss']}")
     return 0
 
