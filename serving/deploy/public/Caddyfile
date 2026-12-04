@@ -10,7 +10,7 @@
     }
     header Cache-Control "no-store"
     @ops_owner {
-        path /ops/api/metrics
+        path /ops/api/*
         header Authorization "Bearer {$MCP_OWNER_TOKEN}"
     }
     handle @ops_owner {

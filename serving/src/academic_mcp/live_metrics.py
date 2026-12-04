@@ -70,3 +70,25 @@ def register_routes(mcp, path):
         except (sqlite3.Error, OSError):
             return JSONResponse({'error': 'metrics_not_ready'}, status_code=503, headers=HEADERS)
         return JSONResponse(report, headers=HEADERS)
+
+    @mcp.custom_route('/ops/api/requests', methods=['GET'])
+    async def requests(request):
+        if request.headers.get('x-ku-metrics-access') != 'owner':
+            return JSONResponse({'error': 'unauthorized'}, status_code=401, headers=HEADERS)
+        from .request_log import read_requests
+        p = request.query_params
+        try:
+            detail_id = p.get('id')
+            result = await asyncio.wait_for(asyncio.to_thread(read_requests, path,
+                hours=float(p.get('hours', '1')), traffic=p.get('traffic', 'all'),
+                tool=p.get('tool', 'all'), outcome=p.get('outcome', 'all'),
+                cache=p.get('cache', 'all'), q=p.get('q', ''),
+                before_id=int(p['before_id']) if 'before_id' in p else None,
+                limit=int(p.get('limit', '50')), detail_id=detail_id), timeout=3)
+        except (ValueError, OverflowError):
+            return JSONResponse({'error': 'invalid_filter'}, status_code=400, headers=HEADERS)
+        except (sqlite3.Error, OSError, asyncio.TimeoutError):
+            return JSONResponse({'error': 'request_log_not_ready'}, status_code=503, headers=HEADERS)
+        if result is None:
+            return JSONResponse({'error': 'not_found_or_expired'}, status_code=404, headers=HEADERS)
+        return JSONResponse(result, headers=HEADERS)

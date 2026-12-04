@@ -38,22 +38,30 @@ def make_handler(client, upstream, token, port):
             url = urlsplit(self.path)
             if url.path == '/':
                 return self.reply(200, dashboard_html(local=True).encode(), 'text/html; charset=utf-8')
-            if url.path != '/api/metrics':
+            if url.path not in ('/api/metrics', '/api/requests'):
                 return self.reply(404, b'{"error":"not_found"}')
             query = parse_qs(url.query)
             hours = query.get('hours', ['1'])[0]
             bucket_minutes=query.get('bucket_minutes',['5'])[0]
             if hours not in ('.25', '0.25', '1', '24'):
                 return self.reply(400, b'{"error":"invalid_window"}')
-            if bucket_minutes not in ('1','5','15'):
+            if url.path == '/api/metrics' and bucket_minutes not in ('1','5','15'):
                 return self.reply(400,b'{"error":"invalid_bucket"}')
+            if url.path == '/api/requests':
+                allowed = {'hours','traffic','tool','outcome','cache','q','before_id','limit','id'}
+                if set(query) - allowed or len(url.query) > 3000:
+                    return self.reply(400,b'{"error":"invalid_filter"}')
+                params = {k: v[0] for k, v in query.items()}
+                params.setdefault('hours', hours)
+            else:
+                params = {'hours': hours,'bucket_minutes':bucket_minutes}
             if not slots.acquire(blocking=False):
                 return self.reply(429, b'{"error":"busy"}')
             try:
-                response = client.get(upstream+'/ops/api/metrics', params={'hours': hours,'bucket_minutes':bucket_minutes},
+                response = client.get(upstream+'/ops'+url.path, params=params,
                     headers={'Authorization': 'Bearer '+token}, timeout=10, follow_redirects=False)
                 if response.status_code != 200:
-                    return self.reply(response.status_code if response.status_code in (401, 503) else 502,
+                    return self.reply(response.status_code if response.status_code in (400, 401, 404, 429, 503) else 502,
                                       b'{"error":"upstream_unavailable"}')
                 data = response.json()
                 return self.reply(200, json.dumps(data, ensure_ascii=False).encode())

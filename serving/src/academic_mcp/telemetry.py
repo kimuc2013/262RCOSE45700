@@ -1,4 +1,4 @@
-"""Bounded, content-free serving telemetry. Physical API work is counted once.
+"""Bounded serving metrics with optional owner-only redacted request details.
 
 This database is independent of the academic snapshot/cache. Only the writer
 thread touches it on the serving path. Missing provider usage is unknown, not 0.
@@ -39,9 +39,13 @@ def usage(data):
 
 
 class Telemetry:
-    def __init__(self, path, *, capacity=4096, retention_days=7, max_rows=100000):
+    def __init__(self, path, *, capacity=4096, retention_days=7, max_rows=100000,
+                 capture_payloads=False, payload_retention_hours=24, payload_max_rows=5000):
         self.path = str(path)
         self.retention_days, self.max_rows = retention_days, max_rows
+        self.capture_payloads = capture_payloads
+        self.payload_retention_hours = max(1, min(168, payload_retention_hours))
+        self.payload_max_rows = max(1, min(10000, payload_max_rows))
         self.run_id = uuid.uuid4().hex
         self.dropped = self.write_errors = 0
         self._queue = queue.Queue(maxsize=capacity)
@@ -64,10 +68,14 @@ class Telemetry:
             with self._lock:
                 self.dropped += 1
 
-    async def observe(self, tool, call, *, experiment=False):
+    async def observe(self, tool, call, *, experiment=False, arguments=None):
         started = time.monotonic()
         token = trace.set((uuid.uuid4().hex, 'experiment' if experiment else 'live'))
-        values = {'tool': tool, 'status': 'error'}
+        from .release import release_metrics
+        # Build identity must also be present when validation/serving fails
+        # before the service produces its normal metrics object.
+        values = {'tool': tool, 'status': 'error', **release_metrics()}
+        result = None
         try:
             result = await call()
             metrics = result.setdefault('metrics', {})
@@ -90,10 +98,29 @@ class Telemetry:
         except BaseException as exc:
             values['status'] = 'cancelled' if isinstance(exc, asyncio.CancelledError) else 'error'
             values['error_type'] = type(exc).__name__
+            code = getattr(exc, 'code', None)
+            if isinstance(code, str) and re.fullmatch(r'[A-Z_]{1,50}', code):
+                values['error_code'] = code
             raise
         finally:
             values['elapsed_ms'] = round((time.monotonic() - started) * 1000, 3)
             self.emit('request', values)
+            if self.capture_payloads:
+                try:
+                    from .request_log import capture
+                    detail = capture(tool, arguments, result, values)
+                    ident, traffic = trace.get()
+                    if self._stop.is_set():
+                        raise queue.Full
+                    self._queue.put_nowait((time.time(), 'detail', ident, traffic,
+                        json.dumps(detail, ensure_ascii=False, separators=(',', ':'))))
+                except queue.Full:
+                    with self._lock:
+                        self.dropped += 1
+                except Exception:
+                    # Payload diagnostics never change a successful response.
+                    with self._lock:
+                        self.write_errors += 1
             trace.reset(token)
 
     def close(self):
@@ -123,11 +150,31 @@ class Telemetry:
                             id INTEGER PRIMARY KEY, ts REAL, kind TEXT,
                             trace_id TEXT, traffic TEXT, payload TEXT);
                         CREATE INDEX IF NOT EXISTS telemetry_time ON telemetry_events(ts);
+                        CREATE INDEX IF NOT EXISTS telemetry_trace ON telemetry_events(trace_id,kind);
                         CREATE TABLE IF NOT EXISTS telemetry_health (
                             run_id TEXT PRIMARY KEY, updated REAL, dropped INTEGER, write_errors INTEGER);
+                        CREATE TABLE IF NOT EXISTS request_details (
+                            id INTEGER PRIMARY KEY, ts REAL, trace_id TEXT UNIQUE, traffic TEXT,
+                            tool TEXT, status TEXT, query_text TEXT, payload TEXT);
+                        CREATE INDEX IF NOT EXISTS request_details_time ON request_details(ts);
+                        CREATE TABLE IF NOT EXISTS request_log_state (
+                            run_id TEXT PRIMARY KEY, updated REAL, payload TEXT);
                     ''')
                 with db:
-                    db.executemany('INSERT INTO telemetry_events(ts,kind,trace_id,traffic,payload) VALUES(?,?,?,?,?)', batch)
+                    db.executemany('INSERT INTO telemetry_events(ts,kind,trace_id,traffic,payload) VALUES(?,?,?,?,?)',
+                                   [r for r in batch if r[1] != 'detail'])
+                    details = []
+                    for ts, kind, ident, traffic, payload in batch:
+                        if kind == 'detail':
+                            summary = json.loads(payload)['summary']
+                            details.append((ts, ident, traffic, summary['tool'], summary['status'], summary['query'], payload))
+                    db.executemany('INSERT INTO request_details(ts,trace_id,traffic,tool,status,query_text,payload) VALUES(?,?,?,?,?,?,?)', details)
+                    db.execute('DELETE FROM request_details WHERE ts<?', (time.time()-3600*self.payload_retention_hours,))
+                    db.execute('DELETE FROM request_details WHERE id <= (SELECT max(id) FROM request_details)-?', (self.payload_max_rows,))
+                    db.execute('INSERT OR REPLACE INTO request_log_state VALUES(?,?,?)',
+                        (self.run_id, time.time(), json.dumps({'enabled': self.capture_payloads,
+                         'retention_hours': self.payload_retention_hours, 'max_rows': self.payload_max_rows, 'policy': 'redacted-v1'})))
+                    db.execute('DELETE FROM request_log_state WHERE updated<?', (time.time()-86400*self.retention_days,))
                     db.execute('DELETE FROM telemetry_events WHERE ts<?', (time.time()-86400*self.retention_days,))
                     db.execute('DELETE FROM telemetry_events WHERE id <= '
                         '(SELECT max(id) FROM telemetry_events)-?', (self.max_rows,))

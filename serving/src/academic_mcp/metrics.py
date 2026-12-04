@@ -209,7 +209,7 @@ table('tools',['도구','호출','상태 분포','전체 p95','답변 p95','캐�
 table('api',['단계','물리 시도','오류 HTTP / 전송','p50','입력 토큰','출력 토큰','총 토큰','공급자 캐시 토큰'],Object.entries(d.api_stages).map(([k,t])=>[k,num(t.attempts),t.http_errors+' / '+t.transport_errors,ms(t.latency.p50_ms),tokens(t.prompt_tokens),tokens(t.completion_tokens),tokens(t.total_tokens),tokens(t.cached_prompt_tokens)]));
 }
 $('window').textContent=new Date(data.window.start*1000).toLocaleString('ko-KR',{timeZone:'Asia/Seoul'})+' ~ '+new Date(data.window.end*1000).toLocaleString('ko-KR',{timeZone:'Asia/Seoul'})+' KST / 정적 내보내기';
-$('health').textContent='보존된 실행 기록 전체의 계측 유실 '+data.health_retained_runs.dropped_events+'건, 기록 실패 '+data.health_retained_runs.write_errors+'건. 질문, 답변 원문과 인증키는 수집하지 않습니다.';
+$('health').textContent='보존된 실행 기록 전체의 계측 유실 '+data.health_retained_runs.dropped_events+'건, 기록 실패 '+data.health_retained_runs.write_errors+'건. 이 집계 내보내기에는 질문과 답변 원문 및 인증키가 포함되지 않습니다.';
 $('group').addEventListener('change',draw);draw();</script></html>'''
 
 
