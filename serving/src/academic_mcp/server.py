@@ -2,14 +2,27 @@ import argparse
 import logging
 import atexit
 import os
-from typing import Any
+from typing import Any, Annotated
 
 from mcp.server.fastmcp import FastMCP, Context
-from mcp.types import ToolAnnotations
+from mcp.types import ToolAnnotations, CallToolResult
 
 from .service import INSTRUCTIONS, build_service
 from .runtime import ServingError
+from .wire import ResponseDetail, tool_result
 from mcp.server.fastmcp.exceptions import ToolError
+from starlette.applications import Starlette
+from starlette.middleware.gzip import GZipMiddleware
+
+
+class ServingMCP(FastMCP):
+    def streamable_http_app(self) -> Starlette:
+        app = super().streamable_http_app()
+        # Negotiate compression rather than changing the protocol payload.
+        # Starlette excludes text/event-stream, so SSE is not buffered here.
+        if os.getenv('SERVING_HTTP_GZIP', 'true').lower() == 'true':
+            app.add_middleware(GZipMiddleware, minimum_size=1024, compresslevel=4)
+        return app
 
 
 def create_server(host='127.0.0.1', port=8000):
@@ -18,7 +31,7 @@ def create_server(host='127.0.0.1', port=8000):
     # pooled retriever must stay alive until this serving process exits.
     atexit.register(service.close)
 
-    mcp = FastMCP("KU Academic Evidence", host=host, port=port,
+    mcp = ServingMCP("KU Academic Evidence", host=host, port=port,
                   stateless_http=True, json_response=True)
     if service.telemetry is not None:
         from .live_metrics import register_routes
@@ -34,25 +47,26 @@ def create_server(host='127.0.0.1', port=8000):
         return await service.telemetry.observe(tool, call, experiment=experiment)
 
     @mcp.tool(annotations=read_only, structured_output=True)
-    async def get_academic_calendar(ctx: Context, semester: str, keyword: str = "") -> dict[str, Any]:
+    async def get_academic_calendar(ctx: Context, semester: str, keyword: str = "", response_detail: ResponseDetail = "compact") -> Annotated[CallToolResult, dict[str, Any]]:
         """학기(YYYY-1 또는 YYYY-2)와 행사명으로 수집된 공식 일정을 조회합니다. 날짜를 추정하지 않습니다."""
         try:
-            return await measured('get_academic_calendar', ctx, lambda: service.acalendar(semester, keyword))
+            return tool_result(await measured('get_academic_calendar', ctx, lambda: service.acalendar(semester, keyword)), response_detail)
         except ServingError as exc:
             raise ToolError(f'{exc.code}: {exc}') from exc
 
     @mcp.tool(annotations=read_only, structured_output=True)
     async def search_academic_info(ctx: Context, query: str, history: list[dict[str, str]] | None = None,
-                             top_k: int = 5, semester: str | None = None, target: str | None = None) -> dict[str, Any]:
+                             top_k: int = 5, semester: str | None = None, target: str | None = None, response_detail: ResponseDetail = "compact") -> Annotated[CallToolResult, dict[str, Any]]:
         """공개 학부 학사자료의 근거 후보와 URL을 반환합니다. status와 최신성 경고를 확인하세요.
         history는 이전 user/assistant 메시지입니다. 검색 모드는 응답의 retrieval_mode에 표시됩니다. evidence_available이면 원문으로 답할 수 있는 부분을 답하고 없는 사실은 추정하지 마세요.
         answer_context가 있으면 문서별 sources와 guidance를 사용하고 문서 제목의 적용 대상을 보존하세요.
         후속 질문은 클라이언트가 대화의 대상을 포함한 독립 질문으로 작성해 호출하세요.
         이미 독립된 질문은 사용자 원문 그대로 query에 전달하고 동의어로 바꾸거나 배경 설명을 덧붙이지 마세요.
         검색 개수를 별도로 요청받지 않았다면 기본 top_k=5를 사용하세요.
+        기본 응답은 compact입니다. 상세 HTTP 진단이 필요한 경우에만 response_detail="full"을 사용하세요.
         """
         try:
-            return await measured('search_academic_info', ctx, lambda: service.asearch(query, history, top_k, semester, target))
+            return tool_result(await measured('search_academic_info', ctx, lambda: service.asearch(query, history, top_k, semester, target)), response_detail)
         except ServingError as exc:
             raise ToolError(f'{exc.code}: {exc}') from exc
 
@@ -68,12 +82,12 @@ def create_server(host='127.0.0.1', port=8000):
 
         @mcp.tool(annotations=read_only, structured_output=True)
         async def answer_academic_question(ctx: Context, query: str, history: list[dict[str,str]] | None = None,
-                top_k: int = 5, semester: str | None = None, target: str | None = None) -> dict[str,Any]:
+                top_k: int = 5, semester: str | None = None, target: str | None = None, response_detail: ResponseDetail = "compact") -> Annotated[CallToolResult, dict[str, Any]]:
             """근거 검색과 최종 문장 생성을 함께 수행합니다. display_verbatim=true면 answer와 citations를 그대로 표시하세요.
             answer_timeout은 답변 생성 실패이며 근거 부족이나 정답이 아닙니다. 이 도구 이후 클라이언트가 다시 생성하는 시간은 서버가 제어할 수 없습니다.
             """
             try:
-                return await measured('answer_academic_question', ctx, lambda: final_answers.answer(query,history,top_k,semester,target))
+                return tool_result(await measured('answer_academic_question', ctx, lambda: final_answers.answer(query,history,top_k,semester,target)), response_detail)
             except ServingError as exc:
                 raise ToolError(f'{exc.code}: {exc}') from exc
 

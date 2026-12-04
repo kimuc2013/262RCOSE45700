@@ -158,3 +158,7 @@ owner 지표의 최상위 `server`는 현재 보고서를 만든 서버의 배�
 ### Dashboard shell components
 
 The header uses the same shadcn/ui component source and design tokens as the charts: Radix Select, Button, Badge, Alert, Input and summary Cards. React renders the visible controls; hidden DOM controls bridge existing poll/filter handlers without exposing credentials. Cards retain their existing metric definitions. Owner credentials remain tab-memory only and the loopback proxy still keeps its owner key outside the browser.
+
+### MCP 응답 표현
+
+기본 compact 응답에서도 모델 호출 수, 캐시 경로, 단계별 시간, 서버 버전과 observation_id를 확인할 수 있다. 원시 HTTP 연결/본문 크기/세부 이벤트 시간을 보려면 도구 인자 response_detail="full"을 사용한다. 서버 지표 수집은 축약 전 결과를 사용하므로 대시보드 계측은 유지된다. 반환 형식 계약은 RESPONSE_FORMAT.md를 참고한다.
