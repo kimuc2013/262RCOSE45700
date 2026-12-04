@@ -181,6 +181,7 @@ class Chunker:
                 self.emit(section, text, method, page)
 
     def emit(self, section: str | None, text: str | None, method: str, page: int | None = None):
+        page = page if page is not None else getattr(self, "page", None)
         if self.carry:
             if text and self.carry[0] == section:
                 text = self.carry[1] + "\n" + text
@@ -238,6 +239,9 @@ class Chunker:
         if pack is not None:
             final.append(pack)
         # 소제목 첫 조각이 아주 짧고 혼자 남은 경우(다음 조각이 1,200자를 꽉 채움 등)는 그대로 둠
+        # 첨부 파일 이름 줄("- 첨부: …")만 남은 조각은 근거가 아니라 버림 (게시판 글 끝 첨부 목록이 2,000자를 넘겨 떨어진 경우)
+        final = [c for c in final
+                 if not all(l.strip().startswith("- 첨부:") for l in c["text"].splitlines() if l.strip())]
         # chunk_id: 소제목에 청크가 하나면 번호 없이 "{doc_id}#{section}", 둘 이상으로 나뉘면 "-1", "-2" (2026-11-12 결정)
         total = Counter(c["section"] or "본문" for c in final)
         counter = Counter()
@@ -250,7 +254,9 @@ class Chunker:
         self.chunks = final
 
     # ── HTML ──
-    def html(self):
+    def html(self, method: str = "html", page: int | None = None):
+        """HTML 문서. method·page는 표로 정리된 PDF(parse_manual.py, source_type "pdf_table")도 같은 방식으로 청킹할 때 씀."""
+        self.method, self.page = method, page
         para, para_section = [], None
 
         heading_lines: set[str] = set()
@@ -261,9 +267,9 @@ class Chunker:
             if para and all(p in heading_lines for p in para):
                 self.hold(para_section, text, "_heading")      # 제목 줄만 있으면 다음 청크(목록·표·VLM) 앞에 붙임
             elif text and len(text) < CARRY_CHARS:
-                self.hold(para_section, text, "html")
+                self.hold(para_section, text, self.method)
             elif text:
-                self.emit(para_section, text, "html")
+                self.emit(para_section, text, self.method)
             para = []
 
         last_path, last_label = [], None
@@ -272,6 +278,8 @@ class Chunker:
         question_label = None                                  # 소제목 없는 곳의 "OO이란?" 줄 → 섹션 이름 "OO"
         for b in self.doc["blocks"]:
             path = b["section_path"]
+            if not path and self.doc.get("section_title"):    # 게시판 글: 소제목 대신 글 제목(말머리 뗌)을 section으로
+                path = [self.doc["section_title"]]
             if not path:
                 first = ((b.get("text") or (b.get("items") or [""])[0]).split("\n")[0]).strip()
                 m = QUESTION_TITLE.match(first)
@@ -284,13 +292,15 @@ class Chunker:
             if path and " > ".join(path) in self.heading_only:  # 내용(긴 연락처 표)은 빼고 소제목 줄만 청크로
                 if " > ".join(path) not in heading_only_done:
                     heading_only_done.add(" > ".join(path))
-                    self.emit(section_label(path)[0], path[-1], "html")
+                    self.emit(section_label(path)[0], path[-1], self.method)
                 self.skipped_excluded += 1
                 continue
             if path and (path[0] in self.exclude or " > ".join(path) in self.exclude):
                 self.skipped_excluded += 1                     # 제외 소제목은 원래 경로로 판단
                 continue
             section, context, depth = section_label(path)
+            if path and path[0] == self.doc.get("section_title"):
+                section, context, depth = path[0], [], 1       # 글 제목은 줄이지 않고 그대로 (20자 넘어도)
             if path and section in label_owner and label_owner[section] != path[0]:
                 section, context, depth = path[0], [], 1       # 줄인 이름이 다른 소제목과 같아지면 원래 제목 그대로
             elif path:                                         # (예: "…본교 수학(INCOMING)"과 "…본교 수학(학점교류) 기준")
@@ -320,13 +330,13 @@ class Chunker:
                 para.append(b["text"])
             elif b["type"] == "list":
                 if all(len(i) <= SHORT_ITEM_CHARS and "\n" not in i for i in b["items"]):
-                    self.emit(section, "\n".join(b["items"]), "html")      # 짧은 절차·나열은 목록 전체가 청크 하나
+                    self.emit(section, "\n".join(b["items"]), self.method)      # 짧은 절차·나열은 목록 전체가 청크 하나
                 else:
                     for item in b["items"]:
-                        self.emit(section, item, "html")
+                        self.emit(section, item, self.method)
             elif b["type"] == "table":
                 for t in table_chunks(b["rows"], b.get("caption")):
-                    self.emit(section, t, "html")
+                    self.emit(section, t, self.method)
             elif b["type"] == "image" and b.get("text"):
                 self.emit(section, (f"[이미지] {b['alt']}\n" if b.get("alt") else "") + b["text"], "vlm")
             else:                                              # 읽지 못한 이미지·iframe: 제목·링크만
@@ -408,7 +418,12 @@ def main():
         if doc["scope"] not in index["include_scopes"] or doc["doc_id"] in index["exclude_docs"]:
             continue
         ch = Chunker(doc, exclude_sections, index.get("section_names", {}).get(doc["doc_id"]), heading_only)
-        ch.html() if doc["source_type"] == "html" else ch.pdf()
+        if doc["source_type"] == "html":
+            ch.html()
+        elif doc["source_type"] == "pdf_table":                 # parse_manual.py가 표를 정리한 PDF (1쪽짜리)
+            ch.html(method="pdf_text", page=1)
+        else:
+            ch.pdf()
         ch.finalize()
         by_id = {c["chunk_id"]: c for c in ch.chunks}
         for src_id, dst_id in merge_chunks.items():            # 청크 text를 다른 청크 뒤에 붙이고 원래 청크는 뺌
@@ -421,6 +436,17 @@ def main():
         chunks.extend(ch.chunks)
         per_doc[doc["doc_id"]] = len(ch.chunks)
         excluded += ch.skipped_excluded
+
+    # 원문 주소(url)가 없는 청크는 내보내지 않음 (형식상 url은 필수, 서빙도 적재를 거부함).
+    # 주소를 확인하기 전까지 data/reports/pending_chunks_{날짜}.jsonl에만 남김 (예: 직접 받은 PDF)
+    pending = [c for c in chunks if not c.get("url")]
+    if pending:
+        chunks = [c for c in chunks if c.get("url")]
+        write_jsonl(REPORTS / f"pending_chunks_{today()}.jsonl", pending)
+        print(f"[보류] url 없는 청크 {len(pending)}개 ({', '.join(sorted({c['doc_id'] for c in pending}))}) "
+              f"→ data/reports/pending_chunks_{today()}.jsonl")
+        for doc_id in {c["doc_id"] for c in pending}:
+            per_doc.pop(doc_id, None)
 
     ids = [c["chunk_id"] for c in chunks]
     dup_ids = [k for k, n in Counter(ids).items() if n > 1]

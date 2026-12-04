@@ -1,6 +1,6 @@
 """백필 파이프라인을 한 번에 실행하고, 바뀐 것이 있으면 S3에 올린다 (재수집 자동화).
 
-  uv run python src/run_backfill.py --mode calendar            # 학사일정만 (매주)
+  uv run python src/run_backfill.py --mode calendar            # 학사일정 + 공지 게시판 (매주)
   uv run python src/run_backfill.py --mode full                # 전체 (학기마다)
   uv run python src/run_backfill.py --mode full --upload       # 바뀐 것이 있으면 S3 업로드
 
@@ -34,6 +34,8 @@ STAGES = {
     "calendar": [
         ["crawl.py", "--only", "calendar"],
         ["parse_calendar.py"],
+        ["crawl_boards.py"],       # 학사공지·장학금공지 새 글 (최신 공지는 매주 갱신)
+        ["clean.py"],
         ["chunk.py"],              # export/calendar.jsonl 사본과 manifest 갱신
         ["detect_changes.py", "--keep-baseline"],
     ],
@@ -42,7 +44,9 @@ STAGES = {
         ["parse_calendar.py"],
         ["fetch_attachments.py"],
         ["extract.py"],
+        ["crawl_boards.py"],
         ["clean.py"],
+        ["parse_manual.py"],       # 직접 받아 둔 공식 문서 (sources.yaml의 manual_docs)
         ["chunk.py"],
         ["detect_changes.py", "--keep-baseline"],
     ],

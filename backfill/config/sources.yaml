@@ -208,3 +208,48 @@ excluded:
 # 로그인 필요 또는 외부 사이트 — login_required 안내용으로 서빙 담당에게 전달 (기획안 25p)
 login_required:
   - {name: 교육과정표, url: "https://ams.korea.ac.kr/com/lgin/SsoCtr/initExtPageWork.do?locale=ko&link=crclmList", note: KU SSO 로그인}
+
+# 사람이 직접 받아 둔 공식 문서 (크롤링 대상 아님, parse_manual.py). 원본은 data/raw/manual/ (커밋 안 함)
+# 서빙이 지금은 registrar.korea.ac.kr 주소만 받음 → 다른 주소(portal, www)는 서빙 담당이 허용 주소를 넓힌 뒤 적재 가능
+manual_docs:
+  - doc_id: scholarship_schedule_2026
+    parser: scholarship_schedule
+    file: data/raw/manual/scholarship_schedule_2026.pdf
+    doc_title: 장학금 > 2026학년도 장학금 일정 안내(학부)
+    # 출처: 포털 장학금 공지의 첨부(로그인 필요). 출처는 포털 글 주소로 안내
+    url: "https://portal.korea.ac.kr/p/BO10?encQS=OeC5CRatKhX%2FAS4jRS5TLU%2BYYEn8EyuhHVW7HqhjGLBWKQsySl87Qzw8l0n3X5EX"
+    attachment_url: null
+    scope: 공통
+    collected_at: "2026-12-04"
+
+# 학교 홈페이지 공개 게시판 (crawl_boards.py, 2026-12-04 결정). 포털 게시판을 로그인 없이 보여 주는 곳, robots 허용
+# since: 이 날짜 이후 등록된 글만 (없으면 전체). exclude_articles: 빼는 글 번호
+# include_prefixes: 말머리에 이 중 하나가 들어간 글만 ([기금/교외]처럼 여러 개면 하나만 맞아도 포함). 없으면 전체
+boards:
+  - key: academic_notice
+    name: 학사공지
+    page: /ko/567/subview.do
+    fnct_no: 2                      # since 없음: 게시일 상관없이 전체 (2026-12-04 결정, 글 5개)
+    exclude_articles:               # 기간이 지난 글 (2026-12-04 결정). 글 번호 = doc_id 끝 숫자
+      - 2540                        # [학부] 2026학년도 2학기 Academic English 수강신청 안내
+      - 2544                        # [재정팀] 2026년 2학기 대학(원) 재학생 등록 안내
+    articles:                       # 글별 규칙 (2026-12-04 결정)
+      # slug: 문서 이름(doc_id = {key}_{slug}, 학기 표기 262R = 2026-2학기). 없으면 글 번호
+      # section: 나누지 않는 글의 section 이름 (없으면 말머리 뗀 글 제목)
+      # split: numbered = 번호 항목(1. 2. …)마다 청크, section = 항목 제목. keep: 남길 항목만
+      2586: {slug: 262R_다중전공_포기, section: 다중전공 포기 일정}
+      2626:                         # 2027-1 이중전공 전형 시행 안내: 다른 항목은 기존 이중전공 페이지와 겹쳐 두 항목만
+        slug: 271R_이중전공
+        split: numbered
+        keep: [신청기간, 합격발표]
+      2663: {slug: 271R_이중전공_2지망면접, section: 2지망 면접 일정}
+  - key: scholarship_notice
+    name: 장학금공지
+    page: /ko/568/subview.do
+    fnct_no: 3
+    since: "2026-11-18"
+    include_prefixes: [공통, 국가근로, 교내, 기금]     # 교외재단 모집 공고는 제외
+    articles:
+      3807: {slug: 262R_국가근로장학, split: numbered, keep_strikethrough: true}   # 항목 1~9, 취소선 지난 일정도 남김
+      3899: {slug: 262R_미래로장학금_재심, split: numbered}                      # 항목 1~3
+    scope: 공통
