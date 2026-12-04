@@ -133,6 +133,8 @@ uv run academic-data --snapshot /path/to/staging --db data/academic.sqlite3
 
 schema_version 1.0, SHA-256, 선언 개수, ID 중복, 날짜와 공식 출처를 검사하고 두 파일이 모두 유효할 때만 한 트랜잭션으로 교체합니다. 실패하면 기존 데이터와 캐시를 유지합니다. 성공한 교체에서는 revision이 바뀌고 기존 캐시 및 벡터가 무효화됩니다. manifest 및 실제 임베딩 수는 DB meta의 dataset에 기록합니다. `chunk_id`를 내부 id로, 일정의 `doc_title`과 `url`을 내부 name과 source로 연결하며 원래 필드와 target_semester는 보존합니다. 비어 있는 section은 제목으로 표시하되 section_original에 원값을 남깁니다. extraction_method=none은 답변 근거에서 제외합니다. 새 백필 텍스트는 백필의 개인정보 정제 정책을 적용한 자료여야 하며 공개 부서 연락처는 임의로 다시 지우지 않습니다.
 
+출처는 HTTPS의 정확한 호스트 `registrar.korea.ac.kr`, `www.korea.ac.kr`, `portal.korea.ac.kr`만 허용합니다. 임의의 하위 도메인, 사용자 인증정보가 들어간 URL, 443 이외 포트는 허용하지 않습니다. 이 검사는 이미 수집된 파일의 출처 검증이며 해당 URL에 접속하거나 포털 인증을 수행하지 않습니다. 포털에서 수동 수집한 공개 안내문도 승인된 백필에 포함할 수 있지만 원문 링크는 학교 로그인을 요구할 수 있습니다. 개인 학사정보 조회 권한이 추가되는 것은 아닙니다.
+
 manifest에 임베딩 모델이 적혀 있어도 실제 embedding이 null이면 벡터 색인이 준비된 것이 아닙니다. 이 적재기는 제공 벡터를 검색용 vectors 테이블에 자동 등록하지 않습니다. 실제 모델/검색 모듈과 연결하기 전에는 BM25 검색을 사용합니다. 관련 문단이 있으면 evidence_available로 반환하고 클라이언트가 원문에 명시된 부분만 답합니다. 자료에 없는 사실은 추정하지 않습니다.
 
 운영 DB 교체 전에는 SQLite backup API로 영구 볼륨 안에 백업을 만듭니다. 실행 컨테이너에 파일을 복사할 때 컨테이너 app 사용자(uid 10001)가 읽을 수 있게 합니다. `python -m academic_mcp.ingest --snapshot ... --db /data/academic.sqlite3`로 적재하고, 실제 MCP에서 새 revision과 새로운 일정/문서 후보를 확인합니다. S3 데이터의 자동 갱신은 별도로 활성화하지 않습니다.

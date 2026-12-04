@@ -9,6 +9,20 @@ from urllib.parse import urlsplit
 from .store import Store
 
 
+# Exact hosts supplied by the team's backfill pipeline, never arbitrary subdomains.
+OFFICIAL_SOURCE_HOSTS = frozenset({
+    "registrar.korea.ac.kr", "www.korea.ac.kr", "portal.korea.ac.kr",
+})
+
+
+def validate_source_url(value):
+    url = urlsplit(value)
+    if (url.scheme != "https" or url.hostname not in OFFICIAL_SOURCE_HOSTS
+            or url.username is not None or url.password is not None
+            or url.port not in (None, 443)):
+        raise ValueError("Only allowlisted official Korea University HTTPS sources are accepted")
+
+
 def load_records(path: Path, kind: str):
     records = json.loads(path.read_text(encoding="utf-8"))
     return validate_records(records, kind, path)
@@ -23,9 +37,7 @@ def validate_records(records, kind, path, *, redact_contacts=True):
     for record in records:
         if not isinstance(record, dict) or any(not isinstance(record.get(k), str) or not record[k].strip() for k in required):
             raise ValueError(f"{path}: missing required fields")
-        url = urlsplit(record["url" if kind == "chunks" else "source"])
-        if url.scheme != "https" or url.hostname != "registrar.korea.ac.kr":
-            raise ValueError("Only official registrar HTTPS sources are accepted")
+        validate_source_url(record["url" if kind == "chunks" else "source"])
         date.fromisoformat(record["collected_at"])
         if kind == "events":
             if date.fromisoformat(record['end']) < date.fromisoformat(record['start']):
