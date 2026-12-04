@@ -80,9 +80,12 @@ const tools: Record<string, string> = {
   get_academic_calendar: "학사일정",
 };
 const stamp = (ts: number) =>
-  new Date(ts * 1000).toLocaleTimeString("ko-KR", {
+  new Date(ts * 1000).toLocaleTimeString("en-GB", {
     timeZone: "Asia/Seoul",
     hour12: false,
+    hour: "2-digit",
+    minute: "2-digit",
+    second: "2-digit",
   });
 const milliseconds = (v?: number) =>
   v == null
@@ -613,7 +616,7 @@ function RequestExplorer() {
                 <th>재사용</th>
                 <th>모델 호출</th>
                 <th>서버 시간</th>
-                <th>수신 시각 (KST)</th>
+                <th>도구 완료 시각 (KST)</th>
                 <th>
                   <span className="sr-only">상세</span>
                 </th>

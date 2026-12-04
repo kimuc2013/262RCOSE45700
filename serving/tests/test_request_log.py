@@ -54,6 +54,13 @@ def test_payload_is_bounded_json_and_secret_keys_never_captured():
     assert 'DO NOT RETAIN' not in json.dumps(d)
 
 
+def test_pasted_team_credential_assignment_omits_both_payloads():
+    query='MCP_TEAM_TOKEN=example-credential-do-not-retain 연결이 안 돼'
+    d=capture('search_academic_info',{'query':query},result(query),{'status':'evidence_available'})
+    assert d['privacy']['private_body_omitted']
+    assert 'example-credential-do-not-retain' not in json.dumps(d)
+
+
 def record(path):
     t=Telemetry(path,capture_payloads=True,payload_max_rows=3)
     async def run():

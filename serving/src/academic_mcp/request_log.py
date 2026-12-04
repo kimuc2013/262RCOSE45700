@@ -13,7 +13,7 @@ TOOLS = ('search_academic_info', 'answer_academic_question', 'get_academic_calen
 FAILURES = ('error', 'cancelled', 'answer_timeout', 'SERVER_BUSY', 'QUEUE_TIMEOUT')
 SUCCESS = ('answered', 'found', 'evidence_available')
 MAX_BYTES = 24576
-PRIVATE = re.compile(r'비밀번호|인증키|주민\s*등록|주민번호|내\s*(?:성적|학번|성적표|시간표)|제\s*(?:성적|학번)|password|bearer|access[_ -]?token|api[_ -]?key', re.I)
+PRIVATE = re.compile(r'비밀번호|인증키|주민\s*등록|주민번호|내\s*(?:성적|학번|성적표|시간표)|제\s*(?:성적|학번)|password|bearer|access[_ -]?token|api[_ -]?key|\bMCP_[A-Z_]*TOKEN\b|authorization', re.I)
 PATTERNS = [
     (re.compile(r'Bearer\s+[A-Za-z0-9._~+/=-]+', re.I), 'Bearer [REDACTED]'),
     (re.compile(r'\b(?:sk-|gh[pousr]_|github_pat_)[A-Za-z0-9_-]{8,}\b'), '[SECRET]'),
