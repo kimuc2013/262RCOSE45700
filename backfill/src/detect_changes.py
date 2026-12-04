@@ -73,7 +73,9 @@ def load_docs(index: dict, shingle: int) -> dict[str, dict]:
         docs[d["doc_id"]] = {
             "sha256": sha256(text),
             "simhash": f"{simhash(text, shingle):016x}",
-            "indexed": d["scope"] in index["include_scopes"] and d["doc_id"] not in index["exclude_docs"],
+            # url이 없는 문서(주소 확인 전인 직접 받은 PDF 등)는 청크로 내보내지 않으므로 색인 대상에서도 뺌
+            "indexed": (d["scope"] in index["include_scopes"] and d["doc_id"] not in index["exclude_docs"]
+                        and bool(d.get("url"))),
             "blocks": d["blocks"],
         }
     return docs

@@ -86,3 +86,13 @@ class Fetcher:
             return self.session.get(url, timeout=20, **kwargs)
         finally:
             self._last = time.monotonic()
+
+    def post(self, url: str, **kwargs) -> requests.Response:
+        """게시판 목록처럼 쪽 넘김이 폼 전송(POST)인 페이지용. 간격 규칙은 get과 같음."""
+        wait = self.interval - (time.monotonic() - self._last)
+        if wait > 0:
+            time.sleep(wait)
+        try:
+            return self.session.post(url, timeout=20, **kwargs)
+        finally:
+            self._last = time.monotonic()
