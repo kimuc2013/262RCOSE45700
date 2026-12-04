@@ -60,6 +60,24 @@ def test_streamable_http_roundtrip(tmp_path, monkeypatch, retrieval_setup, mode)
                         if warmed:
                             assert all(r['metrics']['cache_fast_path'] for r in payloads)
                             assert all(r['metrics']['model_calls'] == 0 for r in payloads)
+                    # Presentation is not part of search identity: both profiles
+                    # reuse the same cache, preserve facts and are text-only compatible.
+                    import json
+                    full = await session.call_tool('search_academic_info', {
+                        'query': '이중전공 신청자격은?', 'response_detail': 'full'})
+                    compact = await session.call_tool('search_academic_info', {
+                        'query': '이중전공 신청자격은?', 'response_detail': 'compact'})
+                    from academic_mcp.wire import present
+                    assert present(full.structuredContent)['evidence'] == compact.structuredContent['evidence']
+                    for r in [full, compact]:
+                        assert json.loads(r.content[0].text) == r.structuredContent
+                        assert r.structuredContent['metrics']['cache_hit']
+                        assert r.structuredContent['metrics']['model_calls'] == 0
+                    assert full.structuredContent['metrics']['response_detail'] == 'full-v1'
+                    assert compact.structuredContent['metrics']['response_detail'] == 'compact-v1'
+                    invalid = await session.call_tool('search_academic_info', {
+                        'query': '이중전공 신청자격은?', 'response_detail': 'unknown'})
+                    assert invalid.isError
             await check(f'http://127.0.0.1:{port}/mcp', search=True)
         finally:
             server.should_exit = True
