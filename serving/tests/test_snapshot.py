@@ -75,6 +75,36 @@ def test_unreadable_records_never_become_answer_evidence(snapshot):
     assert len(loaded)==1 and meta['excluded_title_only_chunks']==1
 
 
+@pytest.mark.parametrize('host', ['registrar.korea.ac.kr', 'www.korea.ac.kr', 'portal.korea.ac.kr'])
+def test_official_backfill_sources_preserve_source_links(snapshot, host):
+    path, chunks, events, _, write = snapshot
+    chunks[0]['url'] = f'https://{host}/notice?id=2026'
+    events[0]['url'] = f'https://{host}/scholarship/schedule'
+    write()
+    loaded, calendar, _ = load_snapshot(path)
+    assert loaded[0]['url'] == chunks[0]['url']
+    assert calendar[0]['source'] == events[0]['url']
+
+
+@pytest.mark.parametrize('url', [
+    'http://www.korea.ac.kr/notice',
+    'https://www.korea.ac.kr.evil.example/notice',
+    'https://unapproved.korea.ac.kr/notice',
+    'https://www.korea.ac.kr@evil.example/notice',
+    'https://user:secret@portal.korea.ac.kr/notice',
+    'https://portal.korea.ac.kr:8443/notice',
+])
+@pytest.mark.parametrize('kind', ['chunks', 'events'])
+def test_unapproved_sources_leave_existing_snapshot_untouched(snapshot, service, url, kind):
+    path, chunks, events, _, write = snapshot
+    old = service.store.snapshot()
+    (chunks if kind == 'chunks' else events)[0]['url'] = url
+    write()
+    with pytest.raises(ValueError):
+        ingest_snapshot(service.store.path, path)
+    assert service.store.snapshot() == old
+
+
 def test_dataset_metadata_change_invalidates_existing_cache(snapshot,service):
     path,_,_,manifest,write=snapshot
     first=ingest_snapshot(service.store.path,path)
