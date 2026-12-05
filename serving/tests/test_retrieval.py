@@ -27,18 +27,27 @@ class FakeModels:
         self.rerank_model = 'rerank-v1'
         self.rerank_scores = None
         self.status = 200
+        self.pings = []
+        self.ping_status = 200
+        self.honor_top_n = True
 
     def __call__(self, request):
-        body = json.loads(request.content)
+        body = json.loads(request.content) if request.content else None
         self.requests.append((str(request.url), body))
+        if request.method == 'GET':  # connection warm-up: model list, no inference
+            self.pings.append(str(request.url))
+            return httpx.Response(self.ping_status, json={'data': []})
         if self.status != 200:
             return httpx.Response(self.status, json={'error': 'unavailable'})
         if str(request.url) == EMBED_URL:
             return httpx.Response(200, json={'model': self.embedding_model, 'data': [
                 {'index': i, 'embedding': vector(text)} for i, text in enumerate(body['input'])]})
         scores = self.rerank_scores or [1.0 if '신청자격' in d else 0.1 for d in body['documents']]
-        return httpx.Response(200, json={'model': self.rerank_model, 'results': [
-            {'index': i, 'relevance_score': s} for i, s in enumerate(scores)]})
+        results = sorted(({'index': i, 'relevance_score': s, 'document': {'text': body['documents'][i]}}
+                          for i, s in enumerate(scores)), key=lambda row: -row['relevance_score'])
+        if self.honor_top_n and 'top_n' in body:
+            results = results[:body['top_n']]
+        return httpx.Response(200, json={'model': self.rerank_model, 'results': results})
 
 
 @pytest.fixture
@@ -112,9 +121,9 @@ def test_model_failures_raise_instead_of_returning_no_evidence(setup):
     with pytest.raises(ValueError, match='unexpected model'):
         retriever.search('신청자격', top_k=1)
     fake.embedding_model = 'embed-v1'
-    fake.rerank_scores = [0.5]  # fewer scores than candidates
+    fake.rerank_scores = [0.5]  # one score where two were requested
     with pytest.raises(ValueError, match='reranking'):
-        retriever.search('신청자격', top_k=1)
+        retriever.search('신청자격', top_k=2)
     fake.rerank_scores, fake.status = None, 503
     with pytest.raises(httpx.HTTPStatusError):
         retriever.search('신청자격', top_k=1)
@@ -157,6 +166,12 @@ def test_from_env_reads_separate_endpoints(monkeypatch, tmp_path):
     assert profile['embedding_url'] == EMBED_URL and profile['rerank_url'] == RERANK_URL
     assert profile['embedding_model'] == 'furiosa-ai/bge-m3' and profile['candidates'] == 10
     assert profile['min_rerank_score'] is None
+    assert profile['rerank_max_request_bytes'] == 12000 and retriever.keep_warm_seconds == 120
+    monkeypatch.setenv('RETRIEVAL_RERANK_MAX_REQUEST_BYTES', '0')
+    monkeypatch.setenv('RETRIEVAL_KEEP_WARM_SECONDS', '0')
+    plain = Retriever.from_env(Store(str(tmp_path / 'db.sqlite3')))
+    assert plain.rerank_max_request_bytes is None and plain._warmer is None
+    plain.close()
     monkeypatch.setenv('RETRIEVAL_MIN_RERANK_SCORE', '0.2')
     judged = Retriever.from_env(Store(str(tmp_path / 'db.sqlite3')))
     assert judged.profile()['min_rerank_score'] == 0.2
@@ -184,3 +199,109 @@ def test_threshold_decides_found_or_insufficient(setup):
                 dict(min_rerank_score=True)):
         with pytest.raises(ValueError):
             Retriever(store, embedding_url=EMBED_URL, rerank_url=RERANK_URL, **bad)
+
+
+def test_reranker_returns_only_top_n(setup):
+    store, fake, retriever = setup
+    retriever.build_index()
+    count = len(store.table_snapshot('chunks')[1])
+    result = retriever.search('이중전공 신청자격은?', top_k=2)
+    url, body = fake.requests[-1]
+    assert url == RERANK_URL and body['top_n'] == 2 and len(body['documents']) == count
+    assert len(result['evidence']) == 2 and result['evidence'][0]['section'] == '신청자격'
+    # A service that ignores top_n and returns everything gives the same answer.
+    fake.honor_top_n = False
+    assert retriever.search('이중전공 신청자격은?', top_k=2)['evidence'] == result['evidence']
+    assert retriever.rerank('질문', ['신청자격 문서', '다른 문서'], top_n=5) == [(0, 1.0), (1, 0.1)]
+    for bad in (0, True):
+        with pytest.raises(ValueError):
+            retriever.rerank('질문', ['문서'], top_n=bad)
+
+
+def test_reranker_rejects_duplicate_or_out_of_range_indexes(setup):
+    store, fake, retriever = setup
+    for results in ([{'index': 0, 'relevance_score': 0.9}, {'index': 0, 'relevance_score': 0.8}],
+                    [{'index': 0, 'relevance_score': 0.9}, {'index': 7, 'relevance_score': 0.8}]):
+        client = httpx.Client(transport=httpx.MockTransport(
+            lambda request, results=results: httpx.Response(200, json={'model': 'rerank-v1', 'results': results})))
+        retriever._client = client
+        with pytest.raises(ValueError, match='reranking'):
+            retriever.rerank('질문', ['a', 'b', 'c'], top_n=2)
+        client.close()
+
+
+def test_rerank_request_size_budget_drops_weakest_candidates_first(setup):
+    store, fake, retriever = setup
+    retriever.build_index()
+    count = len(store.table_snapshot('chunks')[1])
+    full = retriever.search('이중전공 신청자격은?', top_k=2)
+    sent = fake.requests[-1][1]['documents']
+    assert len(sent) == count
+    # A budget that fits about half the documents keeps the best dense candidates in order.
+    budget = len(json.dumps({'model': 'rerank-v1', 'query': '이중전공 신청자격은?', 'documents': sent[:count // 2],
+                             'top_n': 2}, ensure_ascii=False, separators=(',', ':')).encode())
+    small = Retriever(store, embedding_url=EMBED_URL, rerank_url=RERANK_URL, embedding_model='embed-v1',
+                      rerank_model='rerank-v1', rerank_max_request_bytes=budget, transport=httpx.MockTransport(fake))
+    result = small.search('이중전공 신청자격은?', top_k=2)
+    body = fake.requests[-1][1]
+    assert body['documents'] == sent[:count // 2]
+    assert len(fake.requests[-1][1]['documents']) < count and result['evidence'][0]['id'] == full['evidence'][0]['id']
+    assert small.profile()['rerank_max_request_bytes'] == budget
+    # The budget never cuts below top_k, even when one document already exceeds it.
+    tiny = Retriever(store, embedding_url=EMBED_URL, rerank_url=RERANK_URL, embedding_model='embed-v1',
+                     rerank_model='rerank-v1', rerank_max_request_bytes=1, transport=httpx.MockTransport(fake))
+    assert len(tiny.search('이중전공 신청자격은?', top_k=3)['evidence']) == 3
+    assert len(fake.requests[-1][1]['documents']) == 3
+    unlimited = Retriever(store, embedding_url=EMBED_URL, rerank_url=RERANK_URL, embedding_model='embed-v1',
+                          rerank_model='rerank-v1', rerank_max_request_bytes=None, transport=httpx.MockTransport(fake))
+    unlimited.search('이중전공 신청자격은?', top_k=2)
+    assert len(fake.requests[-1][1]['documents']) == count
+    for item in (small, tiny, unlimited):
+        item.close()
+    for bad in (0, -1, True, 1.5):
+        with pytest.raises(ValueError):
+            Retriever(store, embedding_url=EMBED_URL, rerank_url=RERANK_URL, rerank_max_request_bytes=bad)
+
+
+def wait_for(condition, seconds=2.0):
+    deadline = time.monotonic() + seconds
+    while time.monotonic() < deadline:
+        if condition():
+            return True
+        time.sleep(0.01)
+    return False
+
+
+def test_connections_are_opened_ahead_and_kept_only_while_active(setup, monkeypatch):
+    from academic_mcp import retrieval
+    store, fake, retriever = setup
+    retriever.build_index()
+    assert fake.pings == []  # off unless asked for, and indexing never warms
+    monkeypatch.setattr(retrieval._ConnectionWarmer, 'INTERVAL', 0.05)
+    warm = Retriever(store, embedding_url=EMBED_URL, rerank_url=RERANK_URL, embedding_model='embed-v1',
+                     rerank_model='rerank-v1', keep_warm_seconds=0.3, transport=httpx.MockTransport(fake))
+    warm.build_index()
+    assert fake.pings == []
+    result = warm.search('이중전공 신청자격은?', top_k=1)
+    assert result['evidence'][0]['section'] == '신청자격'
+    # The reranker connection is opened while the query embedding is in flight.
+    assert wait_for(lambda: 'http://rerank.test/v1/models' in fake.pings)
+    # While recently used, both services are pinged; pings are not model calls.
+    assert wait_for(lambda: 'http://embed.test/v1/models' in fake.pings)
+    assert all(body is None for url, body in fake.requests if url.endswith('/v1/models'))
+    # After the window passes with no search, nothing more is sent.
+    assert wait_for(lambda: warm._warmer._thread is None)
+    quiet = len(fake.pings)
+    time.sleep(0.2)
+    assert len(fake.pings) == quiet
+    # A failing ping never breaks a search, and a new search starts the pings again.
+    fake.ping_status = 503
+    assert warm.search('이중전공 신청자격은?', top_k=1)['evidence'][0]['section'] == '신청자격'
+    assert wait_for(lambda: len(fake.pings) > quiet)
+    warm.close()
+    closed = len(fake.pings)
+    time.sleep(0.2)
+    assert len(fake.pings) == closed
+    for bad in (-1, float('nan'), True):
+        with pytest.raises(ValueError):
+            Retriever(store, embedding_url=EMBED_URL, rerank_url=RERANK_URL, keep_warm_seconds=bad)
