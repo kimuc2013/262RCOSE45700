@@ -489,6 +489,7 @@ export function Operations() {
               updatedAt={updatedAt}
               points={group?.series?.points ?? []}
               canRead={!!report && !authNeeded}
+              serverVersion={report?.server?.server_version}
             />
           </TabsContent>
           <TabsContent value="metrics">

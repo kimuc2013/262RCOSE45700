@@ -103,5 +103,15 @@
     "url": "https://uiarc.dev/r/arc-motion-tokens.json",
     "path": "lib/motion-tokens.ts",
     "sha256": "bec65d2e1b180dd3c574edc60cf84e0fa336e7ff8640eba0c70bcf0ae765fb8a"
+  },
+  {
+    "url": "https://uiarc.dev/r/code-block.json",
+    "path": "code-block/code-block.tsx",
+    "sha256": "af1c47e8f90e1287c4f26c30354250746809ddb97a3a4a30f8d83f0260c59379"
+  },
+  {
+    "url": "https://uiarc.dev/r/code-block.json",
+    "path": "code-block/code-block.module.css",
+    "sha256": "a6e2fffba4478ce0d470ee52f138ed52a12b7be25925ddcff4269e2381b5f2b1"
   }
 ]

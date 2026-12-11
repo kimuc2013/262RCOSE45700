@@ -32,12 +32,12 @@ serving/.venv/bin/python deployments/live-dashboard-20261120/serve.py --port 188
 
 - React 상태 기반 기간/1,5,15분 집계/트래픽 선택, 5초 폴링, 정지/재개/수동 갱신. 갱신 요청은 중첩하지 않고 조건 변경 시 이전 요청을 취소한다.
 - 실제 표본 수, 모델 무호출 응답률, 캐시, 지연, 모델 API 시도 및 토큰 지표. 지표 정의는 기존 서버와 같다.
-- 요청 목록 검색/도구/결과/캐시 필터, 커서 페이지 이동, 실시간 복귀, 상세 입력/서버 응답/지표.
-- ARC JSON 트리 검색/펼치기/접기/값 및 경로 복사. 요청 문서는 코드로 실행하지 않고 데이터로만 표시한다.
+- 요청 목록 검색/도구/결과/캐시 필터, 커서 페이지 이동, 실시간 복귀, 목록 옆의 인라인 상세 입력/서버 응답/지표.
+- ARC CodeBlock 기반 줄 번호/구문 강조 JSON과 Copy. 요청 문서는 코드로 실행하지 않고 데이터로만 표시한다.
 - 밝은/어두운 테마, 키보드 포커스 및 축소된 모션 선호 지원.
 - 차트는 앞서 요청한 shadcn Chart + Recharts를 유지했다. 비율과 p50/p95는 연결 없는 점, 요청/실패는 누적 막대, 빈 구간은 null이다. 서버 밖 LLM의 사용량이나 정답률은 추정하지 않는다.
 
-ARC foundation, Button, Badge, Input, Select, Tabs, Dialog, CopyButton, JsonViewer는 공식 무료 레지스트리 소스다. `ARC_SOURCES.json`에 URL 및 원본 해시, `LICENSE-ARC.txt`에 MIT 고지를 보존했다. 토큰의 상대 import 연결 파일까지 ARC 레지스트리 원본을 그대로 보존했다. Webhooks Pro 블록은 포함하지 않았으며 화면 구성은 이 프로젝트용으로 작성했다. shadcn MIT 고지는 `SHADCN_LICENSE.md`, 나머지 의존성 고지는 배포 JS의 LICENSE 파일에 포함된다.
+ARC foundation, Button, Badge, Input, Select, Tabs, Dialog, CopyButton, JsonViewer, CodeBlock은 공식 무료 레지스트리 소스다. `ARC_SOURCES.json`에 URL 및 원본 해시, `LICENSE-ARC.txt`에 MIT 고지를 보존했다. 토큰의 상대 import 연결 파일까지 ARC 레지스트리 원본을 그대로 보존했다. Webhooks Pro 소스를 포함하지 않았으며 공개 미리보기를 분석해 로그 영역을 독립 구현했다. 넓은 컨테이너에서는 목록과 인스펙터를 좌우에, 880px 미만에서는 위아래로 배치한다. 선택 행 강조와 위/아래/Home/End 키 선택을 제공하며 모달은 사용하지 않는다. shadcn MIT 고지는 `SHADCN_LICENSE.md`, 나머지 의존성 고지는 배포 JS의 LICENSE 파일에 포함된다.
 
 ## 운영 통합
 

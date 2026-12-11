@@ -1,19 +1,20 @@
 "use client";
-import { useCallback, useEffect, useRef, useState } from "react";
 import {
-  ChevronRight,
-  RefreshCw,
-  Search,
-  SlidersHorizontal,
-} from "lucide-react";
+  useEffect,
+  useId,
+  useRef,
+  useState,
+  type KeyboardEvent,
+  type CSSProperties,
+} from "react";
+import { RefreshCw, Search, SlidersHorizontal, X } from "lucide-react";
 import { Button } from "./arc/button/button";
 import { Badge } from "./arc/badge/badge";
 import { Input } from "./arc/input/input";
 import { Select } from "./arc/select/select";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "./arc/tabs/tabs";
-import { Dialog, DialogContent } from "./arc/dialog/dialog";
 import { CopyButton } from "./arc/copy-button/copy-button";
-import { JsonViewer } from "./arc/json-viewer/json-viewer";
+import { CodeBlock } from "./arc/code-block/code-block";
 import type { RequestAPI } from "@/lib/api";
 const toolNames: Record<string, string> = {
   search_academic_info: "근거 검색",
@@ -40,14 +41,31 @@ const duration = (ms?: number) =>
       ? `${(ms / 1000).toFixed(3)} s`
       : `${ms.toFixed(1)} ms`;
 export function ActivityBars({ points }: { points: any[] }) {
-  const max = Math.max(1, ...points.map((p) => p.requests));
+  const bins = [];
+  const step = Math.max(1, Math.ceil(points.length / 64));
+  for (let i = 0; i < points.length; i += step) {
+    const batch = points.slice(i, i + step);
+    bins.push({
+      ts: batch[0].ts,
+      requests: batch.reduce((n, p) => n + p.requests, 0),
+      failures: batch.reduce((n, p) => n + p.failures, 0),
+    });
+  }
+  const max = Math.max(1, ...bins.map((p) => p.requests));
+  const first = points[0]?.interval_start,
+    last = points.at(-1)?.interval_end;
   return (
     <div className="activity-wrap">
-      <div className="activity" aria-label="요청 활동, 분홍색은 실패">
-        {points.map((p, i) => (
+      <div
+        className="activity"
+        role="img"
+        aria-label="선택 기간의 실제 요청량, 분홍색은 실패"
+        title="선택 기간의 실제 요청량, 분홍색은 실패"
+      >
+        {bins.map((p) => (
           <div
             className="activity-bin"
-            key={i}
+            key={p.ts}
             title={`${clock(p.ts)} / ${p.requests}회, 실패 ${p.failures}회`}
           >
             <div
@@ -64,12 +82,29 @@ export function ActivityBars({ points }: { points: any[] }) {
         ))}
       </div>
       <div className="activity-axis">
-        <span>{points.length ? clock(points[0].ts) : "관측 없음"}</span>
-        <span>요청량 / 실패</span>
-        <span>
-          {points.length ? clock(points.at(-1).interval_end) : "—"} KST
-        </span>
+        {first != null && last != null ? (
+          [0, 0.25, 0.5, 0.75, 1].map((f) => (
+            <span key={f}>{clock(first + (last - first) * f).slice(0, 5)}</span>
+          ))
+        ) : (
+          <span>관측 없음</span>
+        )}
       </div>
+    </div>
+  );
+}
+function PayloadCode({ value }: { value: unknown }) {
+  const text = JSON.stringify(value ?? null, null, 2);
+  const numbers = text
+    .split("\n")
+    .map((_, i) => i + 1)
+    .join("\\A ");
+  return (
+    <div
+      className="payload-code"
+      style={{ "--line-numbers": `"${numbers}"` } as CSSProperties}
+    >
+      <CodeBlock code={text} language="json" />
     </div>
   );
 }
@@ -81,6 +116,7 @@ export function RequestExplorer({
   updatedAt,
   points,
   canRead,
+  serverVersion,
 }: {
   request: RequestAPI;
   hours: string;
@@ -89,6 +125,7 @@ export function RequestExplorer({
   updatedAt: number;
   points: any[];
   canRead: boolean;
+  serverVersion?: string;
 }) {
   const [data, setData] = useState<any>(null),
     [q, setQ] = useState(""),
@@ -105,6 +142,9 @@ export function RequestExplorer({
     [detail, setDetail] = useState<any>(null),
     [detailError, setDetailError] = useState(""),
     [tab, setTab] = useState("request");
+  const inspectorId = useId();
+  const rowRefs = useRef<(HTMLButtonElement | null)[]>([]);
+  const [searchOpen, setSearchOpen] = useState(false);
   const seq = useRef(0),
     detailSeq = useRef(0),
     olderBusy = useRef(false);
@@ -114,6 +154,10 @@ export function RequestExplorer({
   }, [q]);
   useEffect(() => {
     setFollowing(true);
+    ++detailSeq.current;
+    setSelected(null);
+    setDetail(null);
+    setDetailError("");
   }, [term, tool, outcome, cache, hours, traffic]);
   const params = { hours, traffic, tool, outcome, cache, q: term, limit: "50" };
   useEffect(() => {
@@ -216,27 +260,54 @@ export function RequestExplorer({
       : tab === "response"
         ? detail?.response
         : metrics;
+  function navigate(event: KeyboardEvent<HTMLButtonElement>, index: number) {
+    let next: number | null = null;
+    if (event.key === "ArrowDown") next = Math.min(rows.length - 1, index + 1);
+    if (event.key === "ArrowUp") next = Math.max(0, index - 1);
+    if (event.key === "Home") next = 0;
+    if (event.key === "End") next = rows.length - 1;
+    if (next === null || !rows[next]) return;
+    event.preventDefault();
+    rowRefs.current[next]?.focus({ preventScroll: true });
+    rowRefs.current[next]?.scrollIntoView({ block: "nearest" });
+    void open(rows[next]);
+  }
   return (
-    <section className="request-console" aria-label="실시간 요청 탐색">
-      <div className="endpoint-header">
+    <section
+      className="request-console"
+      aria-label="실시간 요청 탐색"
+      data-log-layout="inline-deliveries"
+    >
+      <header className="endpoint-header">
         <div>
           <h2>학사정보 MCP</h2>
           <p>
-            Streamable HTTP <span className="separator">/</span>{" "}
-            {paused ? "갱신 정지" : following ? "Live deliveries" : "이전 기록"}
+            <span className="endpoint-avatar" aria-hidden="true">
+              KU
+            </span>
+            <span>Streamable HTTP</span>
+            <span className="metadata-dot">·</span>
+            <span>
+              API <code>{serverVersion ?? "미확인"}</code>
+            </span>
+            <span className="metadata-dot">·</span>
+            <span>
+              {paused ? "갱신 정지" : following ? "Live" : "이전 기록"}
+            </span>
           </p>
         </div>
         <Button
           variant="ghost"
+          size="sm"
           aria-label="요청 목록 갱신"
           onClick={() => {
             setFollowing(true);
             setRefresh((v) => v + 1);
           }}
         >
-          <RefreshCw size={17} className={loading ? "spin" : ""} />
+          <RefreshCw size={15} className={loading ? "spin" : ""} />
         </Button>
-      </div>
+      </header>
       <div className="activity-counts">
         <span>{calls.toLocaleString("ko-KR")} requests</span>
         <span>
@@ -245,261 +316,302 @@ export function RequestExplorer({
         </span>
       </div>
       <ActivityBars points={points} />
-      <div className="delivery-heading">
-        <div>
-          <h3>최근 요청</h3>
-          <span className="subtle">
-            어떤 질문이 들어오고, 어떻게 응답했는지
-          </span>
-        </div>
-        <div className="delivery-controls">
-          <Input
-            label="질문 또는 관측 ID 검색"
-            aria-label="질문 또는 관측 ID 검색"
-            placeholder="질문 검색"
-            value={q}
-            maxLength={200}
-            onChange={(e) => setQ(e.target.value)}
-          />
-          <Button
-            variant="secondary"
-            aria-expanded={filters}
-            onClick={() => setFilters((v) => !v)}
-          >
-            <SlidersHorizontal size={16} />
-            필터
-          </Button>
-        </div>
+      <div className="delivery-workspace">
+        <section className="delivery-feed" aria-label="요청 목록">
+          <header className="delivery-heading">
+            <h3>최근 요청</h3>
+            <div className="delivery-controls">
+              <Button
+                variant="ghost"
+                size="sm"
+                aria-label="질문 검색"
+                aria-expanded={searchOpen}
+                onClick={() => setSearchOpen((v) => !v)}
+              >
+                <Search size={15} />
+              </Button>
+              <Button
+                variant="ghost"
+                size="sm"
+                aria-label="요청 필터"
+                aria-expanded={filters}
+                onClick={() => setFilters((v) => !v)}
+              >
+                <SlidersHorizontal size={15} />
+              </Button>
+            </div>
+          </header>
+          {searchOpen && (
+            <div className="delivery-search">
+              <Input
+                label="질문 또는 관측 ID 검색"
+                aria-label="질문 또는 관측 ID 검색"
+                placeholder="질문 검색"
+                value={q}
+                maxLength={200}
+                onChange={(e) => setQ(e.target.value)}
+              />
+            </div>
+          )}
+          {filters && (
+            <div className="filter-grid">
+              <Select
+                label="도구"
+                value={tool}
+                onValueChange={setTool}
+                options={[
+                  { value: "all", label: "모든 도구" },
+                  ...Object.entries(toolNames).map(([value, label]) => ({
+                    value,
+                    label,
+                  })),
+                ]}
+              />
+              <Select
+                label="결과"
+                value={outcome}
+                onValueChange={setOutcome}
+                options={[
+                  { value: "all", label: "모든 결과" },
+                  { value: "success", label: "정상 반환" },
+                  { value: "failure", label: "오류 / 시간 초과" },
+                  { value: "review", label: "보류 / 확인 필요" },
+                ]}
+              />
+              <Select
+                label="캐시"
+                value={cache}
+                onValueChange={setCache}
+                options={[
+                  { value: "all", label: "모든 캐시 상태" },
+                  { value: "hit", label: "응답 / 검색 재사용" },
+                  { value: "miss", label: "캐시 미적중" },
+                  { value: "model_free", label: "모델 무호출" },
+                ]}
+              />
+            </div>
+          )}
+          {error && (
+            <p className="error delivery-error" role="alert">
+              {error} 기존 목록은 최신 데이터가 아닙니다.
+            </p>
+          )}
+          <ul className="delivery-list" aria-label="최근 MCP 요청">
+            {rows.map((r: any, i: number) => (
+              <li key={r.observation_id}>
+                <button
+                  ref={(el) => {
+                    rowRefs.current[i] = el;
+                  }}
+                  type="button"
+                  className="delivery-row"
+                  data-observation-id={r.observation_id}
+                  data-selected={selected?.observation_id === r.observation_id}
+                  aria-current={
+                    selected?.observation_id === r.observation_id
+                      ? "true"
+                      : undefined
+                  }
+                  aria-controls={inspectorId}
+                  aria-label={`요청 상세: ${r.query || toolNames[r.tool]}`}
+                  onClick={() => open(r)}
+                  onKeyDown={(e) => navigate(e, i)}
+                >
+                  <Badge
+                    tone={
+                      failures.has(r.status)
+                        ? "danger"
+                        : successes.has(r.status)
+                          ? "success"
+                          : "warning"
+                    }
+                    title={r.status}
+                  >
+                    {r.status === "answer_timeout"
+                      ? "시간 초과"
+                      : failures.has(r.status)
+                        ? "오류"
+                        : successes.has(r.status)
+                          ? "정상"
+                          : "보류"}
+                  </Badge>
+                  <span
+                    className="delivery-question"
+                    title={r.query || toolNames[r.tool]}
+                  >
+                    {r.query || toolNames[r.tool]}
+                  </span>
+                  <span className="delivery-latency">
+                    {duration(r.elapsed_ms)}
+                  </span>
+                  <time dateTime={new Date(r.ts * 1000).toISOString()}>
+                    {clock(r.ts)}
+                  </time>
+                </button>
+              </li>
+            ))}
+          </ul>
+          {!rows.length && (
+            <div className="empty" role="status">
+              {loading
+                ? "요청을 불러오는 중입니다."
+                : !canRead
+                  ? "관리자 연결 후 표시됩니다."
+                  : data?.capture?.enabled
+                    ? "해당하는 요청이 없습니다."
+                    : "본문 기록이 활성화된 이후의 요청부터 표시됩니다."}
+            </div>
+          )}
+          {(data?.next_before_id || !following) && (
+            <div className="delivery-pagination">
+              {data?.next_before_id && (
+                <Button
+                  variant="ghost"
+                  size="sm"
+                  disabled={loading}
+                  onClick={older}
+                >
+                  이전 요청 더 보기
+                </Button>
+              )}
+              {!following && (
+                <Button
+                  variant="secondary"
+                  size="sm"
+                  onClick={() => {
+                    setFollowing(true);
+                    setRefresh((v) => v + 1);
+                  }}
+                >
+                  실시간으로 돌아가기
+                </Button>
+              )}
+            </div>
+          )}
+        </section>
+        <section
+          className="delivery-inspector-inline"
+          id={inspectorId}
+          aria-label="요청 상세"
+        >
+          {!selected ? (
+            <div className="inspector-empty">
+              요청을 선택하면 입력과 서버 응답을 확인할 수 있습니다.
+            </div>
+          ) : (
+            <>
+              <div className="detail-title">
+                <div>
+                  <h3>{selected.query || toolNames[selected.tool]}</h3>
+                  <p>
+                    <code>{selected.observation_id}</code>
+                    <span className="metadata-dot">·</span>
+                    <span>{toolNames[selected.tool]}</span>
+                  </p>
+                </div>
+                <div className="detail-actions">
+                  {detail && (
+                    <CopyButton
+                      value={JSON.stringify(payload, null, 2)}
+                      label="Copy"
+                    />
+                  )}
+                  <Button
+                    variant="ghost"
+                    size="sm"
+                    aria-label="요청 선택 해제"
+                    onClick={() => {
+                      ++detailSeq.current;
+                      setSelected(null);
+                      setDetail(null);
+                    }}
+                  >
+                    <X size={14} />
+                  </Button>
+                </div>
+              </div>
+              {detailError ? (
+                <p className="error" role="alert">
+                  {detailError}
+                </p>
+              ) : !detail ? (
+                <p className="inspector-loading" role="status">
+                  요청을 불러오는 중입니다.
+                </p>
+              ) : (
+                <>
+                  <div className="response-summary">
+                    <span>Response</span>
+                    <Badge
+                      tone={
+                        failures.has(detail.summary.status)
+                          ? "danger"
+                          : successes.has(detail.summary.status)
+                            ? "success"
+                            : "warning"
+                      }
+                    >
+                      {detail.summary.status}
+                    </Badge>
+                    <span>in {duration(detail.summary.elapsed_ms)}</span>
+                  </div>
+                  <pre className="response-preview">
+                    {detail.response?.answer ||
+                      detail.response?.error_type ||
+                      detail.response?.message ||
+                      detail.summary.status}
+                  </pre>
+                  <Tabs value={tab} onValueChange={setTab}>
+                    <TabsList aria-label="요청 상세 영역">
+                      <TabsTrigger value="request">Payload</TabsTrigger>
+                      <TabsTrigger value="response">서버 응답</TabsTrigger>
+                      <TabsTrigger value="metrics">지표</TabsTrigger>
+                    </TabsList>
+                    {["request", "response", "metrics"].map((value) => (
+                      <TabsContent
+                        value={value}
+                        key={`${detail.observation_id}-${value}`}
+                      >
+                        <PayloadCode
+                          value={
+                            value === "request"
+                              ? detail.request
+                              : value === "response"
+                                ? detail.response
+                                : metrics
+                          }
+                        />
+                      </TabsContent>
+                    ))}
+                  </Tabs>
+                  <p className="detail-disclosure">
+                    서버 {detail.summary.server_version ?? "미확인"}{" "}
+                    <span className="metadata-dot">·</span> 마스킹된 서버 반환
+                    기록
+                    {detail.privacy?.private_body_omitted
+                      ? ". 개인정보 관련 본문은 보관하지 않았습니다."
+                      : ""}
+                    {detail.privacy?.truncated
+                      ? ". 일부 내용은 크기 제한으로 축약되었습니다."
+                      : ""}
+                  </p>
+                </>
+              )}
+            </>
+          )}
+        </section>
       </div>
-      {filters && (
-        <div className="filter-grid">
-          <Select
-            label="도구"
-            value={tool}
-            onValueChange={setTool}
-            options={[
-              { value: "all", label: "모든 도구" },
-              ...Object.entries(toolNames).map(([value, label]) => ({
-                value,
-                label,
-              })),
-            ]}
-          />
-          <Select
-            label="결과"
-            value={outcome}
-            onValueChange={setOutcome}
-            options={[
-              { value: "all", label: "모든 결과" },
-              { value: "success", label: "정상 반환" },
-              { value: "failure", label: "오류 / 시간 초과" },
-              { value: "review", label: "보류 / 확인 필요" },
-            ]}
-          />
-          <Select
-            label="캐시"
-            value={cache}
-            onValueChange={setCache}
-            options={[
-              { value: "all", label: "모든 캐시 상태" },
-              { value: "hit", label: "응답 / 검색 재사용" },
-              { value: "miss", label: "캐시 미적중" },
-              { value: "model_free", label: "모델 무호출" },
-            ]}
-          />
-        </div>
-      )}
-      {error && (
-        <p className="error" role="alert">
-          {error} 기존 목록은 최신 데이터가 아닙니다.
-        </p>
-      )}
-      <div className="delivery-list" aria-label="최근 MCP 요청">
-        {rows.map((r: any) => (
-          <button
-            type="button"
-            className="delivery-row"
-            key={r.observation_id}
-            data-observation-id={r.observation_id}
-            aria-label={`요청 상세: ${r.query || toolNames[r.tool]}`}
-            onClick={() => open(r)}
-          >
-            <Badge
-              tone={
-                failures.has(r.status)
-                  ? "danger"
-                  : successes.has(r.status)
-                    ? "success"
-                    : "warning"
-              }
-            >
-              {r.status === "answer_timeout"
-                ? "시간 초과"
-                : failures.has(r.status)
-                  ? "오류"
-                  : successes.has(r.status)
-                    ? "정상"
-                    : "보류"}
-            </Badge>
-            <span className="delivery-question">
-              <span>{r.query || "행사명 없음"}</span>
-              <small>{toolNames[r.tool] || r.tool}</small>
-            </span>
-            <span className="delivery-latency">{duration(r.elapsed_ms)}</span>
-            <time dateTime={new Date(r.ts * 1000).toISOString()}>
-              {clock(r.ts)}
-            </time>
-            <ChevronRight size={16} />
-          </button>
-        ))}
-      </div>
-      {!rows.length && (
-        <div className="empty" role="status">
-          {loading
-            ? "요청을 불러오는 중입니다."
-            : !canRead
-              ? "관리자 연결 후 표시됩니다."
-              : data?.capture?.enabled
-                ? "해당하는 요청이 없습니다."
-                : "본문 기록이 활성화된 이후의 요청부터 표시됩니다."}
-        </div>
-      )}
       <footer className="delivery-footer">
         <span>
           {data
             ? `${data.matched.toLocaleString("ko-KR")}건 중 ${rows.length}건 표시`
-            : "연결 대기"}{" "}
-          <span className="separator">/</span>{" "}
-          {data?.capture?.retention_hours ?? 24}시간 보관{" "}
-          <span className="separator">/</span> 민감정보 마스킹
+            : "연결 대기"}
+          <span className="metadata-dot">·</span>
+          {data?.capture?.retention_hours ?? 24}시간 보관
+          <span className="metadata-dot">·</span>민감정보 마스킹
         </span>
-        <div>
-          {data?.next_before_id && (
-            <Button variant="ghost" disabled={loading} onClick={older}>
-              이전 요청 더 보기
-            </Button>
-          )}
-          {!following && (
-            <Button
-              variant="secondary"
-              onClick={() => {
-                setFollowing(true);
-                setRefresh((v) => v + 1);
-              }}
-            >
-              실시간으로 돌아가기
-            </Button>
-          )}
-        </div>
+        <span>활동 차트는 선택 기간 전체 도구 기준입니다.</span>
       </footer>
-      <Dialog
-        open={!!selected}
-        onOpenChange={(v) => {
-          if (!v) {
-            ++detailSeq.current;
-            setSelected(null);
-          }
-        }}
-      >
-        <DialogContent
-          className="request-inspector"
-          title="요청 상세"
-          description="마스킹된 입력과 서버 반환 결과"
-        >
-          <div className="inspector-content">
-            {detailError ? (
-              <p role="alert" className="error">
-                {detailError}
-              </p>
-            ) : !detail ? (
-              <p role="status" className="empty">
-                요청을 불러오는 중입니다.
-              </p>
-            ) : (
-              <>
-                <div className="detail-title">
-                  <div>
-                    <h3>
-                      {detail.summary.query || toolNames[detail.summary.tool]}
-                    </h3>
-                    <code>{detail.summary.tool}</code>
-                  </div>
-                  <CopyButton
-                    value={JSON.stringify(payload, null, 2)}
-                    label="Copy"
-                  />
-                </div>
-                <p className="observation">
-                  <code>{detail.observation_id}</code>
-                  <span>
-                    version {detail.summary.server_version ?? "미확인"}
-                  </span>
-                </p>
-                <div className="response-summary">
-                  <span>Response</span>
-                  <Badge
-                    tone={
-                      failures.has(detail.summary.status)
-                        ? "danger"
-                        : successes.has(detail.summary.status)
-                          ? "success"
-                          : "warning"
-                    }
-                  >
-                    {detail.summary.status}
-                  </Badge>
-                  <span>in {duration(detail.summary.elapsed_ms)}</span>
-                </div>
-                <div className="response-preview">
-                  {detail.response?.answer ||
-                    detail.response?.message ||
-                    detail.response?.body ||
-                    detail.response?.error_type ||
-                    detail.summary.status}
-                </div>
-                <Tabs value={tab} onValueChange={setTab}>
-                  <TabsList aria-label="요청 상세 영역">
-                    <TabsTrigger value="request">입력 Payload</TabsTrigger>
-                    <TabsTrigger value="response">서버 응답</TabsTrigger>
-                    <TabsTrigger value="metrics">지표</TabsTrigger>
-                  </TabsList>
-                  {["request", "response", "metrics"].map((value) => (
-                    <TabsContent value={value} key={value}>
-                      <JsonViewer
-                        data={
-                          value === "request"
-                            ? detail.request
-                            : value === "response"
-                              ? detail.response
-                              : metrics
-                        }
-                        defaultExpandDepth={2}
-                        maxHeight="55vh"
-                        label={
-                          value === "request"
-                            ? "입력 JSON"
-                            : value === "response"
-                              ? "서버 응답 JSON"
-                              : "지표 JSON"
-                        }
-                      />
-                    </TabsContent>
-                  ))}
-                </Tabs>
-                <p className="subtle disclosure">
-                  클라이언트의 최종 작성 문장은 포함하지 않습니다.
-                  {detail.privacy?.private_body_omitted
-                    ? " 개인정보 관련 본문은 보관하지 않았습니다."
-                    : ""}
-                  {detail.privacy?.truncated
-                    ? " 크기 제한으로 일부 내용이 축약되었습니다."
-                    : ""}
-                </p>
-              </>
-            )}
-          </div>
-        </DialogContent>
-      </Dialog>
     </section>
   );
 }
