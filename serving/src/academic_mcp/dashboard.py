@@ -36,8 +36,21 @@ def make_handler(client, upstream, token, port):
             if host not in hosts or (origin and origin not in {'http://'+h for h in hosts}):
                 return self.reply(403, b'{"error":"invalid_origin"}')
             url = urlsplit(self.path)
-            if url.path == '/':
-                return self.reply(200, dashboard_html(local=True).encode(), 'text/html; charset=utf-8')
+            if url.path in ('/', '/ops', '/ops/'):
+                try:
+                    page = dashboard_html(local=True).encode()
+                except FileNotFoundError:
+                    return self.reply(503, b'{"error":"dashboard_not_built"}')
+                return self.reply(200, page, 'text/html; charset=utf-8')
+            if url.path.startswith('/ops/_next/'):
+                from .dashboard_static import read_static
+                from urllib.parse import unquote
+                file = read_static('_next/' + unquote(url.path.removeprefix('/ops/_next/')))
+                if file is None:
+                    return self.reply(404, b'{"error":"not_found"}')
+                return self.reply(200, file[0], file[1])
+            if url.path.startswith('/ops/api/'):
+                url = url._replace(path=url.path.removeprefix('/ops'))
             if url.path not in ('/api/metrics', '/api/requests'):
                 return self.reply(404, b'{"error":"not_found"}')
             query = parse_qs(url.query)
@@ -84,16 +97,17 @@ def main():
     if not 1024 <= args.port <= 65535:
         parser.error('Invalid port')
     upstream = parsed.scheme+'://'+parsed.netloc
-    with httpx.Client() as client:
-        server = ThreadingHTTPServer(('127.0.0.1', args.port), make_handler(client, upstream, token, args.port))
-        server.daemon_threads = True
-        print(f'Live dashboard: http://127.0.0.1:{args.port}/', flush=True)
-        try:
-            server.serve_forever()
-        except KeyboardInterrupt:
-            pass
-        finally:
-            server.server_close()
+    async def serve():
+        import asyncio
+        import uvicorn
+        from .dashboard_proxy import make_app
+        async with httpx.AsyncClient() as client:
+            app = make_app(client, upstream, token, args.port)
+            print(f'Live dashboard: http://127.0.0.1:{args.port}/ops/', flush=True)
+            await uvicorn.Server(uvicorn.Config(app, host='127.0.0.1', port=args.port,
+                log_level='warning', access_log=False)).serve()
+    import asyncio
+    asyncio.run(serve())
 
 
 if __name__ == '__main__':

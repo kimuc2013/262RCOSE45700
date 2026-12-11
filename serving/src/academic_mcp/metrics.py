@@ -149,7 +149,7 @@ def time_series(events, start, end, buckets=60, *, bucket_seconds=None):
     return {'schema_version':2,'bucket_seconds':step,'start':start,'end':end,'points':points}
 
 
-def read_report(path, hours=24, now=None, *, include_series=False, bucket_minutes=None):
+def read_report(path, hours=24, now=None, *, include_series=False, bucket_minutes=None, group=None):
     now = time.time() if now is None else now
     start = now-hours*3600
     uri = Path(path).resolve().as_uri()+'?mode=ro'
@@ -160,7 +160,9 @@ def read_report(path, hours=24, now=None, *, include_series=False, bucket_minute
     events = [dict(json.loads(payload), kind=kind, traffic=traffic, ts=ts, trace_id=trace_id)
               for ts, kind, trace_id, traffic, payload in rows]
     groups = {}
-    for group in ['live', 'experiment', 'all']:
+    if group is not None and group not in ('live', 'experiment', 'all'):
+        raise ValueError('Invalid traffic group')
+    for group in ([group] if group is not None else ['live', 'experiment', 'all']):
         selected = events if group == 'all' else [e for e in events if e['traffic'] == group]
         groups[group] = aggregate(selected)
         if include_series:

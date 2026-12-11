@@ -40,7 +40,7 @@ def test_owner_gateway_marker_required_and_new_events_appear(service, tmp_path, 
     try:
         with TestClient(mcp.streamable_http_app()) as client:
             shell = client.get('/ops')
-            assert shell.status_code == 200 and 'const LOCAL=false' in shell.text
+            assert shell.status_code == 200 and 'next-static-arc' in shell.text
             assert 'no-store' in shell.headers['cache-control']
             for headers in [{}, {'Authorization': 'Bearer team-token'}]:
                 assert client.get('/ops/api/metrics', headers=headers).status_code == 401
@@ -111,7 +111,7 @@ def test_loopback_bridge_hides_owner_key_and_rejects_bad_origin():
         try:
             with httpx.Client(base_url=f'http://127.0.0.1:{port}') as client:
                 page = client.get('/')
-                assert 'const LOCAL=true' in page.text and 'private-owner-secret' not in page.text
+                assert 'next-static-arc' in page.text and 'private-owner-secret' not in page.text
                 good = client.get('/api/metrics?hours=1')
                 assert good.status_code == 200 and 'private-owner-secret' not in good.text
                 assert calls[0].url.params['bucket_minutes']=='5'
@@ -121,7 +121,12 @@ def test_loopback_bridge_hides_owner_key_and_rejects_bad_origin():
                 assert client.get('/api/metrics', headers={'Origin': 'https://evil.test'}).status_code == 403
                 assert client.get('/api/metrics?hours=999').status_code == 400
                 assert client.get('/api/metrics?bucket_minutes=7').status_code==400
-                assert len(calls) == 2
+                assert client.get('/ops/api/metrics?hours=1').status_code == 200
+                assert len(calls) == 3
+                import re
+                asset = re.search(r'src="(/ops/_next/[^"]+\.js)"', page.text).group(1)
+                assert client.get(asset).status_code == 200
+                assert client.get('/ops/_next/%2e%2e/secret.env').status_code == 404
         finally:
             server.shutdown()
             server.server_close()
@@ -142,8 +147,18 @@ def test_dashboard_credentials_not_persisted_or_embedded():
     page = dashboard_html(local=False)
     assert '__LOCAL_MODE__' not in page
     assert 'localStorage' not in page and 'sessionStorage' not in page
-    assert 'setTimeout(poll,5000)' in page
-    assert "cache:'no-store'" in page
+    assert '/ops/_next/' in page
+    frontend = Path(__file__).parents[1] / 'dashboard-next/src'
+    client = (frontend/'components/operations.tsx').read_text()
+    api = (frontend/'lib/api.ts').read_text()
+    import re
+    assert 'watchDashboard' in client
+    assert 'setTimeout(poll' not in client
+    stream = (frontend/'lib/stream.ts').read_text()
+    assert 'Last-Event-ID' in stream and 'readEventStream' in stream
+    assert 'localStorage' not in stream and 'sessionStorage' not in stream
+    assert re.search(r"cache:\s*[\"']no-store[\"']", api)
+    assert 'localStorage' not in client and 'sessionStorage' not in client
 
 
 def test_five_minute_reaggregation_uses_raw_samples_not_average_of_rates_or_percentiles():

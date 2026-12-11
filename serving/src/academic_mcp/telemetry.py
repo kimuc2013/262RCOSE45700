@@ -181,6 +181,9 @@ class Telemetry:
                     db.execute('INSERT OR REPLACE INTO telemetry_health VALUES(?,?,?,?)',
                         (self.run_id, time.time(), self.dropped, self.write_errors))
                     db.execute('DELETE FROM telemetry_health WHERE updated<?', (time.time()-86400*self.retention_days,))
+                # Notify only after commit; never wait for a dashboard viewer.
+                from .live_stream import notify_commit
+                notify_commit(self.path)
             except Exception:
                 # A broken/locked metrics DB must never fail an academic request.
                 with self._lock:

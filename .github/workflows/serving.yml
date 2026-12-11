@@ -20,13 +20,13 @@ jobs:
         with:
           node-version: '22'
           cache: npm
-          cache-dependency-path: serving/dashboard-ui/package-lock.json
-      - name: Verify dashboard chart bundle
+          cache-dependency-path: serving/dashboard-next/package-lock.json
+      - name: Build Next.js ARC static dashboard
         run: |
           npm ci --no-audit --no-fund
           npm run build
-          git diff --exit-code -- ../src/academic_mcp/dashboard_assets
-        working-directory: serving/dashboard-ui
+          npm test
+        working-directory: serving/dashboard-next
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'

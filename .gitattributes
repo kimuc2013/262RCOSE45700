@@ -1,0 +1,2 @@
+# Preserve generated Next.js chunks byte-for-byte, including literal whitespace.
+serving/src/academic_mcp/dashboard_assets/next/** linguist-generated=true -whitespace

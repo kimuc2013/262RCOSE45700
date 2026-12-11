@@ -34,3 +34,6 @@ backfill/data/reports/
 .vscode/
 .idea/
 Thumbs.db
+
+# JavaScript workspace dependencies
+node_modules/
