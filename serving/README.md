@@ -138,3 +138,12 @@ schema_version 1.0, SHA-256, 선언 개수, ID 중복, 날짜와 공식 출처�
 manifest에 임베딩 모델이 적혀 있어도 실제 embedding이 null이면 벡터 색인이 준비된 것이 아닙니다. 이 적재기는 제공 벡터를 검색용 vectors 테이블에 자동 등록하지 않습니다. 실제 모델/검색 모듈과 연결하기 전에는 BM25 검색을 사용합니다. 관련 문단이 있으면 evidence_available로 반환하고 클라이언트가 원문에 명시된 부분만 답합니다. 자료에 없는 사실은 추정하지 않습니다.
 
 운영 DB 교체 전에는 SQLite backup API로 영구 볼륨 안에 백업을 만듭니다. 실행 컨테이너에 파일을 복사할 때 컨테이너 app 사용자(uid 10001)가 읽을 수 있게 합니다. `python -m academic_mcp.ingest --snapshot ... --db /data/academic.sqlite3`로 적재하고, 실제 MCP에서 새 revision과 새로운 일정/문서 후보를 확인합니다. S3 데이터의 자동 갱신은 별도로 활성화하지 않습니다.
+
+## 모니터링 프런트엔드 (Next.js 정적 빌드)
+
+화면 소스는 [`dashboard-next/`](dashboard-next/README.md)다. 해당 폴더에서
+`npm ci && npm run build && npm test`로 빌드한다. Next.js export가
+`out/`과 Python 패키지의 `dashboard_assets/next/`에 생성된다.
+Python/Caddy는 `/ops/`와 `/ops/_next/*`에서 정적 화면을 제공하며,
+실시간 owner API와 인증은 기존 백엔드가 담당한다. 운영 Node.js 서버는 필요하지 않다.
+빌드 누락 시 503으로 알리며 이전 수기 HTML로 돌아가지 않는다.

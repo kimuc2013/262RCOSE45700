@@ -1,0 +1,7 @@
+{
+  "framework": "next-static-arc",
+  "source_sha256": "1772b1b12dacae781fe18504c5f83de126cf6f14f22f97ebcc59f0be91de6e3b",
+  "base_path": "/ops",
+  "api_path": "/ops/api",
+  "contains_credentials": false
+}

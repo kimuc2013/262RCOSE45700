@@ -1,0 +1,107 @@
+[
+  {
+    "url": "https://uiarc.dev/r/arc-foundation.json",
+    "path": "foundation.css",
+    "sha256": "2adb68a95015d72cecebb3e121a87dcf626bc17a729c5c3f8be9ab2e20846749"
+  },
+  {
+    "url": "https://uiarc.dev/r/button.json",
+    "path": "button/button.tsx",
+    "sha256": "c531a0d3d7b7bd8c3df44b50ecf5e3c10d65c528ae529fa4e63ed968fdfe44f5"
+  },
+  {
+    "url": "https://uiarc.dev/r/button.json",
+    "path": "button/button.module.css",
+    "sha256": "3577295f022f3ddd4de6039ad370cf3ff5d6eff5eb54e066efc9a16e15d35e8d"
+  },
+  {
+    "url": "https://uiarc.dev/r/badge.json",
+    "path": "badge/badge.tsx",
+    "sha256": "c0927a45e77f340acc01d24b7b95b6097f81a4f9c2ddf99c79fa9de75fbe60b2"
+  },
+  {
+    "url": "https://uiarc.dev/r/badge.json",
+    "path": "badge/badge.module.css",
+    "sha256": "31709106e0035932ef72eafc7a035c24e468d314e6bb64c5d65efe4df907718c"
+  },
+  {
+    "url": "https://uiarc.dev/r/input.json",
+    "path": "input/input.tsx",
+    "sha256": "16a4e761b51482e9c066f284a38171085e71ae390e4b26f9f0c18dd8af21c8f2"
+  },
+  {
+    "url": "https://uiarc.dev/r/input.json",
+    "path": "input/input.module.css",
+    "sha256": "cc64d94399a39bb5e55c9b1dee2ef1101eab584a79eafcd19f097638121b79a1"
+  },
+  {
+    "url": "https://uiarc.dev/r/select.json",
+    "path": "select/select.tsx",
+    "sha256": "673dc0c887a255c87bfbabd1835606d87cfbf59ed6fd4909a28038f00f673eaa"
+  },
+  {
+    "url": "https://uiarc.dev/r/select.json",
+    "path": "select/select.module.css",
+    "sha256": "44a91666dec37e5547bcb177a8819eb3a54296fa866d795842cf3ae40b6a19f7"
+  },
+  {
+    "url": "https://uiarc.dev/r/tabs.json",
+    "path": "tabs/tabs.tsx",
+    "sha256": "c37859cd1549cd44ca59d4e33e31fe18248919cc870d578439035c687716c7f9"
+  },
+  {
+    "url": "https://uiarc.dev/r/tabs.json",
+    "path": "tabs/tabs.module.css",
+    "sha256": "573e4a572e884b5f184efe731f2955341bb56f7ff640d2d01e3a409456ce4469"
+  },
+  {
+    "url": "https://uiarc.dev/r/json-viewer.json",
+    "path": "json-viewer/json-viewer.tsx",
+    "sha256": "cb556f86ca7dc712552252122edd744e9869aa170e756652b4a80e1e0fc49c56"
+  },
+  {
+    "url": "https://uiarc.dev/r/json-viewer.json",
+    "path": "json-viewer/json-viewer.module.css",
+    "sha256": "59873628fc471669628695069e1a3613faa07c244b028d71645bc3b40094ee38"
+  },
+  {
+    "url": "https://uiarc.dev/r/json-viewer.json",
+    "path": "lib/use-copy-feedback.ts",
+    "sha256": "176429f080b59a2a37a8211a2a7fc29a49d350a66601a69ee359ee3ea4836202"
+  },
+  {
+    "url": "https://uiarc.dev/r/dialog.json",
+    "path": "dialog/dialog.tsx",
+    "sha256": "eb84a7eb2ac864dc07f2825eab252eac78e9c6b889d0e9f00bf6b2b799975ade"
+  },
+  {
+    "url": "https://uiarc.dev/r/dialog.json",
+    "path": "dialog/dialog.module.css",
+    "sha256": "cb60c25d2d4f7bed5d1dc555ca81d07a84da7d69399b4bad0ed04b9e4b588e2d"
+  },
+  {
+    "url": "https://uiarc.dev/r/copy-button.json",
+    "path": "copy-button/copy-button.tsx",
+    "sha256": "722937e7d591a2ee8cf61413a091b2e35d478bde879528dfad14aba40e61448a"
+  },
+  {
+    "url": "https://uiarc.dev/r/copy-button.json",
+    "path": "copy-button/copy-button.module.css",
+    "sha256": "833ce5050970e5c298f545cfa6cf457dabad022822fa5e518e4431cf36446080"
+  },
+  {
+    "url": "https://uiarc.dev/r/copy-button.json",
+    "path": "lib/use-copy-feedback.ts",
+    "sha256": "176429f080b59a2a37a8211a2a7fc29a49d350a66601a69ee359ee3ea4836202"
+  },
+  {
+    "url": "https://uiarc.dev/r/arc-motion-tokens.json",
+    "path": "motion-tokens.ts",
+    "sha256": "882069888146c8f52435777dd5f147c465df14f24ae5b2226c127fa54808aec3"
+  },
+  {
+    "url": "https://uiarc.dev/r/arc-motion-tokens.json",
+    "path": "lib/motion-tokens.ts",
+    "sha256": "bec65d2e1b180dd3c574edc60cf84e0fa336e7ff8640eba0c70bcf0ae765fb8a"
+  }
+]
