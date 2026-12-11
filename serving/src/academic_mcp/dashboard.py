@@ -97,16 +97,17 @@ def main():
     if not 1024 <= args.port <= 65535:
         parser.error('Invalid port')
     upstream = parsed.scheme+'://'+parsed.netloc
-    with httpx.Client() as client:
-        server = ThreadingHTTPServer(('127.0.0.1', args.port), make_handler(client, upstream, token, args.port))
-        server.daemon_threads = True
-        print(f'Live dashboard: http://127.0.0.1:{args.port}/', flush=True)
-        try:
-            server.serve_forever()
-        except KeyboardInterrupt:
-            pass
-        finally:
-            server.server_close()
+    async def serve():
+        import asyncio
+        import uvicorn
+        from .dashboard_proxy import make_app
+        async with httpx.AsyncClient() as client:
+            app = make_app(client, upstream, token, args.port)
+            print(f'Live dashboard: http://127.0.0.1:{args.port}/ops/', flush=True)
+            await uvicorn.Server(uvicorn.Config(app, host='127.0.0.1', port=args.port,
+                log_level='warning', access_log=False)).serve()
+    import asyncio
+    asyncio.run(serve())
 
 
 if __name__ == '__main__':

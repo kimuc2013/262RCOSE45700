@@ -1,6 +1,7 @@
 """Owner-gated metrics routes. Public edge authenticates, private backend verifies its marker."""
 import asyncio
 import sqlite3
+import re
 import time
 
 from starlette.responses import HTMLResponse, JSONResponse, Response
@@ -39,6 +40,8 @@ class MetricsReader:
 
 def register_routes(mcp, path):
     reader = MetricsReader(path)
+    from .live_stream import get_hub, StreamResponse
+    hub = get_hub(path)
 
     @mcp.custom_route('/ops', methods=['GET'])
     @mcp.custom_route('/ops/', methods=['GET'])
@@ -102,3 +105,27 @@ def register_routes(mcp, path):
         if result is None:
             return JSONResponse({'error': 'not_found_or_expired'}, status_code=404, headers=HEADERS)
         return JSONResponse(result, headers=HEADERS)
+
+    @mcp.custom_route('/ops/api/stream', methods=['GET'])
+    async def stream(request):
+        if request.headers.get('x-ku-metrics-access') != 'owner':
+            return JSONResponse({'error': 'unauthorized'}, status_code=401, headers=HEADERS)
+        p = request.query_params
+        try:
+            if set(p) - {'hours', 'bucket_minutes', 'traffic'}:
+                raise ValueError()
+            hours, bucket = float(p.get('hours', '1')), int(p.get('bucket_minutes', '5'))
+            traffic = p.get('traffic', 'all')
+            if hours not in (.25, 1, 24) or bucket not in (1, 5, 15) or traffic not in ('all', 'live', 'experiment'):
+                raise ValueError()
+            last_id = request.headers.get('last-event-id', '')
+            if last_id and not re.fullmatch(r'[0-9a-f]{16}:\d{1,20}', last_id):
+                raise ValueError()
+        except (ValueError, OverflowError):
+            return JSONResponse({'error': 'invalid_stream_filter'}, status_code=400, headers=HEADERS)
+        sub = hub.subscribe()
+        if sub is None:
+            return JSONResponse({'error': 'stream_limit'}, status_code=429, headers=HEADERS)
+        return StreamResponse(hub.events(sub, hours, bucket, traffic, last_id),
+            media_type='text/event-stream', headers={**HEADERS, 'X-Accel-Buffering': 'no'},
+            on_close=lambda: hub.unsubscribe(sub))

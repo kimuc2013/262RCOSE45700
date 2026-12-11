@@ -18,6 +18,7 @@ import { Input } from "./arc/input/input";
 import { Select } from "./arc/select/select";
 import { Tabs, TabsList, TabsTrigger, TabsContent } from "./arc/tabs/tabs";
 import { requestJSON, ApiError } from "@/lib/api";
+import { watchDashboard, type StreamState } from "@/lib/stream";
 import { RequestExplorer } from "./requests";
 import { MetricCharts } from "./metric-charts";
 const count = (v: any) =>
@@ -213,6 +214,8 @@ export function Operations() {
     [refresh, setRefresh] = useState(0),
     [loading, setLoading] = useState(false),
     [keyDraft, setKeyDraft] = useState("");
+  const [transport, setTransport] = useState<StreamState>("connecting");
+  const [streamRequests, setStreamRequests] = useState<any>(null);
   const secret = useRef(""),
     lastRefresh = useRef(refresh);
   const request = useCallback(
@@ -232,45 +235,53 @@ export function Operations() {
     lastRefresh.current = refresh;
     if (authNeeded || (paused && !manual)) {
       setLoading(false);
+      setTransport(paused ? "paused" : "error");
       return;
     }
     const controller = new AbortController();
-    let timer: ReturnType<typeof setTimeout>;
-    async function poll() {
-      setLoading(true);
-      try {
-        const next = await request(
-          "metrics",
-          { hours, bucket_minutes: bucket },
-          controller.signal,
-        );
-        if (!controller.signal.aborted) {
-          setReport(next);
-          setUpdatedAt(Date.now());
-          setError("");
-        }
-      } catch (e: any) {
-        if (!controller.signal.aborted) {
-          setError(e.message);
-          if (e instanceof ApiError && e.status === 401) {
-            secret.current = "";
-            setReport(null);
-            setAuthNeeded(true);
+    setLoading(true);
+    setStreamRequests(null);
+    void watchDashboard(
+      { hours, bucket_minutes: bucket, traffic },
+      secret.current,
+      {
+        signal: controller.signal,
+        state: (state) => {
+          if (!controller.signal.aborted) {
+            setTransport(paused ? "paused" : state);
+            if (state === "reconnecting" || state === "waiting")
+              setLoading(false);
           }
-        }
-      } finally {
-        if (!controller.signal.aborted) {
+        },
+        error: (message) => {
+          if (!controller.signal.aborted) setError(message);
+        },
+        snapshot: (value) => {
+          if (controller.signal.aborted) return;
+          setReport(value.report);
+          setStreamRequests(value.requests);
+          setUpdatedAt(Date.now());
           setLoading(false);
-          if (!paused) timer = setTimeout(poll, 5000);
-        }
+          if (paused) {
+            setTransport("paused");
+            controller.abort();
+          }
+        },
+      },
+    ).catch((e) => {
+      if (controller.signal.aborted) return;
+      setLoading(false);
+      setError(e.message);
+      setTransport("error");
+      if (e instanceof ApiError && e.status === 401) {
+        secret.current = "";
+        setReport(null);
+        setAuthNeeded(true);
       }
-    }
-    void poll();
-    return () => {
-      controller.abort();
-      clearTimeout(timer);
-    };
-  }, [request, hours, bucket, paused, refresh, authNeeded]);
+    });
+    return () => controller.abort();
+  }, [hours, bucket, traffic, paused, refresh, authNeeded, authVersion]);
+
   function connect() {
     secret.current = keyDraft.trim();
     setKeyDraft("");
@@ -335,8 +346,25 @@ export function Operations() {
           <span>Operations</span>
         </div>
         <div className="top-actions">
-          <Badge tone={error ? "danger" : report ? "success" : "neutral"} dot>
-            {error ? "연결 오류" : report ? "연결됨" : "연결 대기"}
+          <Badge
+            tone={
+              transport === "connected"
+                ? "success"
+                : error
+                  ? "danger"
+                  : "neutral"
+            }
+            dot
+          >
+            {transport === "connected"
+              ? "SSE 연결됨"
+              : transport === "reconnecting"
+                ? "재연결 중"
+                : transport === "paused"
+                  ? "일시정지"
+                  : transport === "waiting"
+                    ? "지표 대기"
+                    : "스트림 연결 중"}
           </Badge>
           <Button
             variant="ghost"
@@ -416,7 +444,7 @@ export function Operations() {
             ]}
           />
           <p className="subtle update-policy">
-            {paused ? "자동 갱신 정지" : "5초 자동 갱신"}{" "}
+            {paused ? "자동 갱신 정지" : "SSE 실시간 수신"}{" "}
             <span className="separator">/</span> 관리자 전용
           </p>
         </div>
@@ -489,6 +517,8 @@ export function Operations() {
               updatedAt={updatedAt}
               points={group?.series?.points ?? []}
               canRead={!!report && !authNeeded}
+              streamRequests={streamRequests}
+              streamState={transport}
               serverVersion={report?.server?.server_version}
             />
           </TabsContent>

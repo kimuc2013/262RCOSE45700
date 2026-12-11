@@ -15,6 +15,7 @@
     }
     handle @ops_owner {
         reverse_proxy mcp:8000 {
+            flush_interval -1
             header_up Host 127.0.0.1:8000
             header_up X-KU-Metrics-Access owner
             header_up -Authorization

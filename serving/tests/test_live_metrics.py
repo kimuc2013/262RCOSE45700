@@ -152,7 +152,11 @@ def test_dashboard_credentials_not_persisted_or_embedded():
     client = (frontend/'components/operations.tsx').read_text()
     api = (frontend/'lib/api.ts').read_text()
     import re
-    assert re.search(r'setTimeout\(poll,\s*5000\)', client)
+    assert 'watchDashboard' in client
+    assert 'setTimeout(poll' not in client
+    stream = (frontend/'lib/stream.ts').read_text()
+    assert 'Last-Event-ID' in stream and 'readEventStream' in stream
+    assert 'localStorage' not in stream and 'sessionStorage' not in stream
     assert re.search(r"cache:\s*[\"']no-store[\"']", api)
     assert 'localStorage' not in client and 'sessionStorage' not in client
 

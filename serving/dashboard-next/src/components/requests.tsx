@@ -117,6 +117,8 @@ export function RequestExplorer({
   points,
   canRead,
   serverVersion,
+  streamRequests,
+  streamState,
 }: {
   request: RequestAPI;
   hours: string;
@@ -126,6 +128,8 @@ export function RequestExplorer({
   points: any[];
   canRead: boolean;
   serverVersion?: string;
+  streamRequests?: any;
+  streamState?: string;
 }) {
   const [data, setData] = useState<any>(null),
     [q, setQ] = useState(""),
@@ -168,6 +172,19 @@ export function RequestExplorer({
       return;
     }
     if (!following) return;
+    if (
+      streamRequests &&
+      tool === "all" &&
+      outcome === "all" &&
+      cache === "all" &&
+      !term
+    ) {
+      ++seq.current;
+      setData(streamRequests);
+      setLoading(false);
+      setError("");
+      return;
+    }
     const controller = new AbortController(),
       n = ++seq.current;
     setLoading(true);
@@ -199,6 +216,8 @@ export function RequestExplorer({
     refresh,
     following,
     canRead,
+    streamRequests,
+    streamState,
   ]);
   async function older() {
     if (olderBusy.current || !data?.next_before_id) return;
@@ -292,7 +311,13 @@ export function RequestExplorer({
             </span>
             <span className="metadata-dot">·</span>
             <span>
-              {paused ? "갱신 정지" : following ? "Live" : "이전 기록"}
+              {paused
+                ? "갱신 정지"
+                : !following
+                  ? "이전 기록"
+                  : streamState === "connected"
+                    ? "Live"
+                    : "연결 대기"}
             </span>
           </p>
         </div>
